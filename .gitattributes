@@ -1,0 +1,3 @@
+# Guardar los archivos de texto con saltos de línea uniformes
+* text=auto eol=lf
+*.svg text eol=lf

@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Chronos</title>
+  <meta name="theme-color" content="#4f46e5">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon.svg">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <div class="app">
+
+    <!-- MENÚ LATERAL: vistas y proyectos -->
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <img src="icons/icon.svg" alt="">
+        <span>Chronos</span>
+      </div>
+
+      <nav class="nav" id="nav-views">
+        <button data-view="today"><span class="ico">☀️</span><span class="label">Hoy</span><span class="count" id="count-today"></span></button>
+        <button data-view="upcoming"><span class="ico">📆</span><span class="label">Próximos 7 días</span><span class="count" id="count-upcoming"></span></button>
+        <button data-view="agenda"><span class="ico">🗓️</span><span class="label">Agenda</span></button>
+        <button data-view="all"><span class="ico">📋</span><span class="label">Todas las tareas</span><span class="count" id="count-all"></span></button>
+        <button data-view="done"><span class="ico">✅</span><span class="label">Completadas</span></button>
+      </nav>
+
+      <div class="section-title">
+        <span>Proyectos</span>
+        <button class="icon-btn small" id="btn-new-project" title="Nuevo proyecto" aria-label="Nuevo proyecto">＋</button>
+      </div>
+      <nav class="nav" id="nav-projects"></nav>
+
+      <div class="sidebar-footer">
+        <button class="link-btn" id="btn-notifications" hidden></button>
+        <button class="link-btn" id="btn-export">⬇️ Exportar copia de seguridad</button>
+        <label class="link-btn">⬆️ Importar copia de seguridad
+          <input type="file" id="input-import" accept="application/json,.json" hidden>
+        </label>
+      </div>
+    </aside>
+    <div class="backdrop" id="backdrop"></div>
+
+    <!-- CONTENIDO PRINCIPAL -->
+    <main class="main">
+      <header class="topbar">
+        <button class="icon-btn menu-btn" id="btn-menu" aria-label="Abrir menú">☰</button>
+        <div class="titles">
+          <h1 id="view-title">Hoy</h1>
+          <p id="view-subtitle"></p>
+        </div>
+        <button class="btn primary" id="btn-add">＋ Tarea</button>
+      </header>
+
+      <form class="quick-add" id="quick-add">
+        <input id="quick-input" placeholder="Escribe una tarea y presiona Enter…" autocomplete="off" maxlength="200">
+      </form>
+
+      <section id="content" class="content"></section>
+    </main>
+  </div>
+
+  <!-- VENTANA: crear / editar tarea -->
+  <dialog id="task-dialog">
+    <form id="task-form">
+      <h2 id="task-dialog-title">Nueva tarea</h2>
+      <label>Título
+        <input name="title" required maxlength="200" autocomplete="off">
+      </label>
+      <label>Notas
+        <textarea name="notes" rows="3" maxlength="2000"></textarea>
+      </label>
+      <div class="row">
+        <label>Proyecto
+          <select name="projectId"></select>
+        </label>
+        <label>Prioridad
+          <select name="priority">
+            <option value="1">🔴 Alta</option>
+            <option value="2">🟠 Media</option>
+            <option value="3">⚪ Normal</option>
+          </select>
+        </label>
+      </div>
+      <div class="row">
+        <label>Fecha
+          <input type="date" name="date">
+        </label>
+        <label>Hora
+          <input type="time" name="time">
+        </label>
+      </div>
+      <label>Recordatorio
+        <select name="reminder"></select>
+        <small class="hint" id="reminder-hint"></small>
+      </label>
+      <div class="dialog-actions">
+        <button type="button" class="btn danger" id="btn-delete-task">Eliminar</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn" data-close>Cancelar</button>
+        <button type="submit" class="btn primary">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- VENTANA: crear / editar proyecto -->
+  <dialog id="project-dialog">
+    <form id="project-form">
+      <h2 id="project-dialog-title">Nuevo proyecto</h2>
+      <label>Nombre
+        <input name="name" required maxlength="60" autocomplete="off">
+      </label>
+      <fieldset>
+        <legend>Color</legend>
+        <div class="swatches" id="swatches"></div>
+      </fieldset>
+      <div class="dialog-actions">
+        <button type="button" class="btn danger" id="btn-delete-project">Eliminar</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn" data-close>Cancelar</button>
+        <button type="submit" class="btn primary">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Avisos de recordatorio dentro de la app -->
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+
+  <script src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+{
+  "name": "Chronos",
+  "short_name": "Chronos",
+  "description": "Chronos: proyectos, tareas, recordatorios y agenda",
+  "lang": "es",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6f7fb",
+  "theme_color": "#4f46e5",
+  "icons": [
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

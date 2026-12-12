@@ -1,0 +1,20 @@
+# Archivos que Git no debe guardar
+
+# Copias de seguridad exportadas desde la app (contienen tus datos personales)
+chronos-*.json
+mis-pendientes-*.json
+
+# Configuración local de Claude (excepto la vista previa)
+.claude/*
+!.claude/launch.json
+
+# Archivos del sistema y editores
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+*.log
+
+# Secretos (para cuando conectemos Supabase)
+.env
+.env.*
