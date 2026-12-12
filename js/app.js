@@ -996,8 +996,8 @@ async function showSystemNotification(task, body) {
   if (!canNotify || Notification.permission !== 'granted') return;
   const options = {
     body,
-    icon: 'icons/icon.svg',
-    badge: 'icons/icon.svg',
+    icon: 'icons/icon-192.png',   // Android no muestra íconos SVG en notificaciones
+    badge: 'icons/icon-192.png',
     tag: task.id,                 // evita duplicados de la misma tarea
     requireInteraction: true,     // se queda visible hasta que la atiendas
     data: { taskId: task.id },
