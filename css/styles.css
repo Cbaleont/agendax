@@ -13,6 +13,7 @@
   --medium: #f59e0b;
   --radius: 12px;
   --shadow: 0 1px 2px rgba(0,0,0,.05), 0 4px 16px rgba(0,0,0,.06);
+  --bucket-bg: #eceef4;
 }
 
 /* Modo oscuro automático, según la configuración del sistema */
@@ -27,10 +28,12 @@
     --muted: #9ca3af;
     --border: #2b2f3a;
     --shadow: 0 1px 2px rgba(0,0,0,.3), 0 4px 16px rgba(0,0,0,.3);
+    --bucket-bg: #16181f;
   }
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; }
 body {
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -279,7 +282,121 @@ dialog legend { font-size: 13px; color: var(--muted); margin-bottom: 6px; }
 .swatches input:checked + span { border-color: var(--text); }
 .swatches input:focus-visible + span { outline: 2px solid var(--primary); outline-offset: 2px; }
 
-.hint { font-size: 12px; color: var(--muted); min-height: 1em; }
+.hint { font-size: 12px; color: var(--muted); min-height: 1em; margin-top: -6px; }
+.hint:empty { display: none; }
+
+/* ===== Proyecto: selector Tablero / Lista ===== */
+.content-actions { align-items: center; flex-wrap: wrap; }
+.view-switch {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.view-switch button {
+  border: 0; background: var(--surface);
+  padding: 5px 12px; font-size: 13px;
+}
+.view-switch button + button { border-left: 1px solid var(--border); }
+.view-switch button.active { background: var(--primary-soft); color: var(--primary); font-weight: 600; }
+
+/* ===== Tablero de depósitos ===== */
+.board {
+  display: flex; align-items: flex-start; gap: 14px;
+  overflow-x: auto;
+  min-height: 65vh;
+  padding-bottom: 16px;
+}
+.bucket {
+  flex: 0 0 290px;
+  background: var(--bucket-bg);
+  border-radius: var(--radius);
+  padding: 10px;
+  display: flex; flex-direction: column; gap: 8px;
+  transition: outline-color .1s;
+  outline: 2px dashed transparent;
+  outline-offset: -2px;
+}
+.bucket.drag-over { outline-color: var(--primary); }
+.bucket-header { display: flex; align-items: center; gap: 4px; min-height: 34px; }
+.bucket-name {
+  flex: 1; min-width: 0;
+  border: 0; background: none;
+  padding: 5px 6px; border-radius: 6px;
+  text-align: left; font-weight: 600;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.bucket-name:hover { background: var(--border); }
+.bucket-count { font-size: 12px; color: var(--muted); padding: 0 4px; }
+.bucket-input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--primary);
+  border-radius: 9px;
+  background: var(--surface);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+.bucket-header .bucket-input { flex: 1; padding: 5px 8px; }
+.add-task-btn {
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px dashed var(--muted);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--muted);
+  text-align: left;
+}
+.add-task-btn:hover { border-color: var(--primary); color: var(--primary); background: var(--surface); }
+.bucket-list { min-height: 48px; }
+.bucket .task { padding: 10px 12px; cursor: grab; }
+.bucket .task:active { cursor: grabbing; }
+.task.dragging { opacity: .35; }
+.drop-indicator {
+  height: 4px; margin: -1px 2px;
+  border-radius: 2px;
+  background: var(--primary);
+}
+.bucket .completed-group summary { font-size: 13px; margin: 2px 4px 8px; }
+
+.bucket-menu { position: relative; }
+.bucket-menu summary {
+  list-style: none;
+  width: 30px; height: 30px; border-radius: 6px;
+  display: grid; place-items: center;
+  color: var(--muted); font-size: 18px; cursor: pointer;
+}
+.bucket-menu summary::-webkit-details-marker { display: none; }
+.bucket-menu summary:hover, .bucket-menu[open] summary { background: var(--border); color: var(--text); }
+.menu-pop {
+  position: absolute; z-index: 5; right: 0; top: 34px;
+  min-width: 210px;
+  display: flex; flex-direction: column;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+.menu-pop button {
+  border: 0; background: none;
+  padding: 8px 10px; border-radius: 6px;
+  text-align: left; font-size: 14px;
+}
+.menu-pop button:hover:not(:disabled) { background: var(--bg); }
+.menu-pop button:disabled { opacity: .4; cursor: default; }
+.menu-pop button.danger { color: var(--danger); }
+
+.add-bucket { flex: 0 0 260px; }
+.add-bucket-btn {
+  width: 100%;
+  padding: 12px;
+  border: 0; border-radius: var(--radius);
+  background: transparent;
+  color: var(--primary); font-weight: 600;
+  text-align: left;
+}
+.add-bucket-btn:hover { background: var(--bucket-bg); }
 .chip.muted-chip { opacity: .6; }
 
 /* ===== Avisos de recordatorio (dentro de la app) ===== */
@@ -328,4 +445,6 @@ dialog legend { font-size: 13px; color: var(--muted); margin-bottom: 6px; }
   .cal-dots .dot { width: 6px; height: 6px; }
   .row { flex-direction: column; gap: 14px; }
   .toasts { right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); }
+  .board { scroll-snap-type: x mandatory; gap: 10px; }
+  .bucket, .add-bucket { flex-basis: 85vw; scroll-snap-align: start; }
 }

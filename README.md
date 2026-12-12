@@ -28,6 +28,19 @@ Luego abre http://localhost:8080 en el navegador.
 En el navegador de cada dispositivo (localStorage). Usa
 **Exportar copia de seguridad** en el menú para guardar un respaldo.
 
+## Depósitos (tablero tipo Planner)
+
+Cada proyecto se ve como un tablero de columnas llamadas **depósitos**
+(por ejemplo: Por hacer, En curso, Hecho). Todo proyecto nuevo empieza con
+el depósito "Tareas pendientes".
+
+- **Agregar tarea** arriba de cada columna (Enter para agregar varias seguidas).
+- **Arrastrar** tarjetas entre depósitos o para ordenarlas (en PC).
+- En el celular: abre la tarea y cambia el campo **Depósito**.
+- Toca el nombre del depósito para renombrarlo; el menú **⋯** permite
+  moverlo a la izquierda/derecha o eliminarlo (sus tareas pasan a otro depósito).
+- El botón **Tablero / Lista** cambia la forma de ver el proyecto.
+
 ## Recordatorios
 
 Cada tarea con fecha puede tener un recordatorio (a la hora, 5/15/30 min,

@@ -2,7 +2,7 @@
 // Estrategia "primero la red": si hay conexión usa la versión más nueva,
 // y si no la hay, usa la copia guardada.
 
-const CACHE = 'chronos-v1';
+const CACHE = 'chronos-v2';
 const ASSETS = ['./', 'index.html', 'css/styles.css', 'js/app.js', 'manifest.json', 'icons/icon.svg'];
 
 self.addEventListener('install', (e) => {

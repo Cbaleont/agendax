@@ -77,12 +77,8 @@
         <label>Proyecto
           <select name="projectId"></select>
         </label>
-        <label>Prioridad
-          <select name="priority">
-            <option value="1">🔴 Alta</option>
-            <option value="2">🟠 Media</option>
-            <option value="3">⚪ Normal</option>
-          </select>
+        <label id="bucket-field">Depósito
+          <select name="bucketId"></select>
         </label>
       </div>
       <div class="row">
@@ -93,10 +89,19 @@
           <input type="time" name="time">
         </label>
       </div>
-      <label>Recordatorio
-        <select name="reminder"></select>
-        <small class="hint" id="reminder-hint"></small>
-      </label>
+      <div class="row">
+        <label>Prioridad
+          <select name="priority">
+            <option value="1">🔴 Alta</option>
+            <option value="2">🟠 Media</option>
+            <option value="3">⚪ Normal</option>
+          </select>
+        </label>
+        <label>Recordatorio
+          <select name="reminder"></select>
+        </label>
+      </div>
+      <small class="hint" id="reminder-hint"></small>
       <div class="dialog-actions">
         <button type="button" class="btn danger" id="btn-delete-task">Eliminar</button>
         <span class="spacer"></span>

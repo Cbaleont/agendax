@@ -5,10 +5,13 @@
    ---------------------------------------------------------------------
    Los datos se guardan en el navegador (localStorage) con esta forma:
    {
-     projects: [{ id, name, color }],
-     tasks:    [{ id, title, notes, projectId, date: "AAAA-MM-DD",
+     projects: [{ id, name, color, buckets: [{ id, name }] }],
+     tasks:    [{ id, title, notes, projectId, bucketId, order, date: "AAAA-MM-DD",
                   time: "HH:MM", priority: 1|2|3, done, createdAt, completedAt,
                   reminder: minutos antes (o null), reminderSent, snoozeUntil }]
+
+   Los "depósitos" (buckets) son las columnas del tablero de cada proyecto,
+   como en Microsoft Planner. "order" es la posición de la tarea en su columna.
    }
    ===================================================================== */
 
@@ -24,6 +27,8 @@ const REMINDER_OPTIONS = [
   [30, '30 min antes'], [60, '1 hora antes'], [1440, '1 día antes'],
 ];
 const REMINDER_VALUES = REMINDER_OPTIONS.map(([v]) => v).filter((v) => v !== null);
+const DEFAULT_BUCKET_NAME = 'Tareas pendientes';  // depósito que tiene todo proyecto nuevo
+const LAYOUT_KEY = 'chronos-layout';              // recuerda si ves los proyectos en tablero o lista
 
 // ---------- Estado de la app ----------
 // (se llenan al final del archivo, cuando todas las funciones ya existen)
@@ -33,6 +38,11 @@ let calMonth;
 let selectedDay;
 let editingTaskId = null;
 let editingProjectId = null;
+let projectLayout = localStorage.getItem(LAYOUT_KEY) === 'list' ? 'list' : 'board';
+let addingTaskInBucket = null;  // depósito donde está abierto el cuadro "Agregar tarea"
+let renamingBucket = null;      // depósito al que le estás cambiando el nombre
+let addingBucket = false;       // cuadro "Agregar nuevo depósito" abierto
+let dragTaskId = null;          // tarea que estás arrastrando
 
 // ---------- Referencias a elementos de la página ----------
 const $ = (sel) => document.querySelector(sel);
@@ -70,8 +80,11 @@ function saveData() {
 
 // Datos de ejemplo para la primera vez que se abre la app
 function sampleData() {
-  const personal = { id: uid(), name: 'Personal', color: COLORS[0] };
-  const trabajo = { id: uid(), name: 'Trabajo', color: COLORS[1] };
+  const personal = { id: uid(), name: 'Personal', color: COLORS[0], buckets: [newBucket(DEFAULT_BUCKET_NAME)] };
+  const trabajo = {
+    id: uid(), name: 'Trabajo', color: COLORS[1],
+    buckets: [newBucket('Por hacer'), newBucket('En curso'), newBucket('En revisión')],
+  };
   const now = Date.now();
   const t = todayStr();
   const mk = (title, extra) => ({
@@ -79,7 +92,7 @@ function sampleData() {
     priority: 3, done: false, createdAt: now, completedAt: null,
     reminder: null, reminderSent: false, snoozeUntil: null, ...extra,
   });
-  return {
+  return sanitizeData({
     projects: [personal, trabajo],
     tasks: [
       mk('👋 Bienvenido: toca el círculo para completar esta tarea', { date: t }),
@@ -88,7 +101,11 @@ function sampleData() {
       mk('Reunión de planificación', { projectId: trabajo.id, date: addDays(t, 1), time: '10:30', priority: 1, reminder: 15 }),
       mk('Crear mi primer proyecto con el botón ＋ del menú', { date: addDays(t, 2) }),
     ],
-  };
+  });
+}
+
+function newBucket(name) {
+  return { id: uid(), name };
 }
 
 // Revisa que los datos tengan la forma correcta (útil al importar copias)
@@ -98,7 +115,15 @@ function sanitizeData(d) {
   const isTime = (s) => typeof s === 'string' && /^\d{2}:\d{2}$/.test(s);
   const projects = d.projects
     .filter((p) => p && typeof p.id === 'string' && typeof p.name === 'string')
-    .map((p) => ({ id: p.id, name: p.name.slice(0, 60), color: safeColor(p.color) }));
+    .map((p) => {
+      const buckets = (Array.isArray(p.buckets) ? p.buckets : [])
+        .filter((b) => b && typeof b.id === 'string' && typeof b.name === 'string')
+        .map((b) => ({ id: b.id, name: b.name.slice(0, 60) }));
+      // Todo proyecto necesita al menos un depósito (los proyectos antiguos no tenían)
+      if (!buckets.length) buckets.push(newBucket(DEFAULT_BUCKET_NAME));
+      return { id: p.id, name: p.name.slice(0, 60), color: safeColor(p.color), buckets };
+    });
+  const bucketsByProject = Object.fromEntries(projects.map((p) => [p.id, p.buckets]));
   const tasks = d.tasks
     .filter((t) => t && typeof t.id === 'string' && typeof t.title === 'string')
     .map((t) => ({
@@ -115,7 +140,14 @@ function sanitizeData(d) {
       reminder: REMINDER_VALUES.includes(t.reminder) ? t.reminder : null,
       reminderSent: !!t.reminderSent,
       snoozeUntil: Number(t.snoozeUntil) || null,
+      order: Number.isFinite(t.order) ? t.order : 0,
+      bucketId: typeof t.bucketId === 'string' ? t.bucketId : '',
     }));
+  // Cada tarea debe estar en un depósito válido de su proyecto (si no, va al primero)
+  for (const t of tasks) {
+    const buckets = bucketsByProject[t.projectId] || [];
+    t.bucketId = buckets.some((b) => b.id === t.bucketId) ? t.bucketId : (buckets[0]?.id || '');
+  }
   return { projects, tasks };
 }
 
@@ -154,6 +186,23 @@ function friendlyDate(s) {
 
 const projectById = (id) => data.projects.find((p) => p.id === id);
 const pending = () => data.tasks.filter((t) => !t.done);
+const bucketsOf = (projectId) => projectById(projectId)?.buckets || [];
+const bucketById = (projectId, bucketId) => bucketsOf(projectId).find((b) => b.id === bucketId);
+
+// Devuelve el depósito si existe en el proyecto; si no, el primero del proyecto
+function validBucketId(projectId, bucketId) {
+  const buckets = bucketsOf(projectId);
+  return buckets.some((b) => b.id === bucketId) ? bucketId : (buckets[0]?.id || '');
+}
+
+// Orden manual dentro de un depósito (el que eliges al arrastrar)
+function sortByOrder(list) {
+  return list.slice().sort((a, b) => a.order - b.order || a.createdAt - b.createdAt);
+}
+
+function bucketTasks(projectId, bucketId, done = false) {
+  return data.tasks.filter((t) => t.projectId === projectId && t.bucketId === bucketId && t.done === done);
+}
 
 function sortTasks(list) {
   return list.slice().sort((a, b) =>
@@ -179,12 +228,17 @@ function upcomingTasks() {
    ===================================================================== */
 
 function addTask(fields) {
-  data.tasks.push({
-    id: uid(), title: '', notes: '', projectId: data.projects[0]?.id || '',
+  const task = {
+    id: uid(), title: '', notes: '', projectId: data.projects[0]?.id || '', bucketId: '',
     date: '', time: '', priority: 3, done: false,
     createdAt: Date.now(), completedAt: null,
     reminder: null, reminderSent: false, snoozeUntil: null, ...fields,
-  });
+  };
+  task.bucketId = validBucketId(task.projectId, task.bucketId);
+  // Como en Planner, la tarea nueva aparece arriba de su depósito
+  const orders = bucketTasks(task.projectId, task.bucketId).map((t) => t.order);
+  task.order = orders.length ? Math.min(...orders) - 1 : 0;
+  data.tasks.push(task);
   saveData();
   render();
 }
@@ -193,6 +247,63 @@ function updateTask(id, fields) {
   const task = data.tasks.find((t) => t.id === id);
   if (!task) return;
   Object.assign(task, fields);
+  task.bucketId = validBucketId(task.projectId, task.bucketId);
+  saveData();
+  render();
+}
+
+// Mueve una tarea a un depósito, justo antes de otra tarea (o al final)
+function moveTask(id, bucketId, beforeId) {
+  const task = data.tasks.find((t) => t.id === id);
+  if (!task) return;
+  task.bucketId = bucketId;
+  const list = sortByOrder(bucketTasks(task.projectId, bucketId).filter((t) => t.id !== id));
+  let index = beforeId ? list.findIndex((t) => t.id === beforeId) : -1;
+  if (index < 0) index = list.length;
+  list.splice(index, 0, task);
+  list.forEach((t, i) => { t.order = i; });
+  saveData();
+  render();
+}
+
+// ---------- Depósitos ----------
+function addBucket(projectId, name) {
+  const p = projectById(projectId);
+  if (!p || !name.trim()) return;
+  p.buckets.push(newBucket(name.trim().slice(0, 60)));
+  saveData();
+}
+
+function renameBucket(projectId, bucketId, name) {
+  const b = bucketById(projectId, bucketId);
+  if (b && name.trim()) b.name = name.trim().slice(0, 60);
+  saveData();
+}
+
+function moveBucket(projectId, bucketId, step) {
+  const buckets = bucketsOf(projectId);
+  const i = buckets.findIndex((b) => b.id === bucketId);
+  const j = i + step;
+  if (i < 0 || j < 0 || j >= buckets.length) return;
+  [buckets[i], buckets[j]] = [buckets[j], buckets[i]];
+  saveData();
+  render();
+}
+
+function deleteBucket(projectId, bucketId) {
+  const p = projectById(projectId);
+  if (!p || p.buckets.length < 2) return;
+  const bucket = bucketById(projectId, bucketId);
+  const target = p.buckets.find((b) => b.id !== bucketId);
+  const tasks = data.tasks.filter((t) => t.projectId === projectId && t.bucketId === bucketId);
+  const msg = tasks.length
+    ? `¿Eliminar el depósito «${bucket.name}»?\n\nSus ${tasks.length} tareas se moverán a «${target.name}».`
+    : `¿Eliminar el depósito «${bucket.name}»?`;
+  if (!confirm(msg)) return;
+  // Las tareas no se pierden: pasan al final del primer depósito que queda
+  const base = bucketTasks(projectId, target.id).length;
+  sortByOrder(tasks).forEach((t, i) => { t.bucketId = target.id; t.order = base + i; });
+  p.buckets = p.buckets.filter((b) => b.id !== bucketId);
   saveData();
   render();
 }
@@ -249,6 +360,9 @@ function render() {
   renderSidebar();
   renderHeader();
   renderContent();
+  // Si hay un cuadro de texto abierto en el tablero, el cursor va directo ahí
+  const inline = contentEl.querySelector('.bucket-input');
+  if (inline && document.activeElement !== inline) inline.focus();
 }
 
 function renderSidebar() {
@@ -307,7 +421,8 @@ function taskItem(task) {
       h('div', { class: 'task-meta' },
         task.date ? h('span', { class: 'chip' + (overdue ? ' overdue' : '') },
           '📅 ' + friendlyDate(task.date) + (task.time ? ' · ' + task.time : '')) : null,
-        p && !currentView.startsWith('project:') ? h('span', { class: 'chip' }, dot(p.color), p.name) : null,
+        p && !currentView.startsWith('project:') ? h('span', { class: 'chip' }, dot(p.color),
+          p.name + (p.buckets.length > 1 ? ' › ' + (bucketById(p.id, task.bucketId)?.name || '') : '')) : null,
         task.priority < 3 ? h('span', { class: 'chip' }, PRIORITY_LABEL[task.priority]) : null,
         reminderChip(task))));
 }
@@ -370,21 +485,201 @@ function renderContent() {
     const id = currentView.slice(8);
     const p = projectById(id);
     if (!p) { setView('today'); return; }
+    const layoutBtn = (value, label) => h('button', {
+      class: projectLayout === value ? 'active' : '',
+      'aria-pressed': String(projectLayout === value),
+      onclick: () => { projectLayout = value; localStorage.setItem(LAYOUT_KEY, value); render(); },
+    }, label);
     nodes.push(h('div', { class: 'content-actions' },
+      h('div', { class: 'view-switch', role: 'group', 'aria-label': 'Forma de ver el proyecto' },
+        layoutBtn('board', '🗂️ Tablero'), layoutBtn('list', '☰ Lista')),
       h('button', { class: 'btn small', onclick: () => openProjectDialog(id) }, '✏️ Editar proyecto')));
-    const open = sortTasks(pending().filter((x) => x.projectId === id));
-    const done = data.tasks.filter((x) => x.done && x.projectId === id);
-    if (open.length) nodes.push(h('ul', { class: 'task-list group' }, open.map(taskItem)));
-    else nodes.push(emptyState('📁', 'Este proyecto no tiene tareas pendientes.'));
-    if (done.length) {
-      nodes.push(h('details', { class: 'completed-group' },
-        h('summary', null, `Completadas (${done.length})`),
-        h('ul', { class: 'task-list' }, done.map(taskItem))));
+
+    if (projectLayout === 'board') {
+      nodes.push(renderBoard(p));
+    } else {
+      // Vista de lista: las tareas agrupadas por depósito
+      for (const b of p.buckets) {
+        const open = sortByOrder(bucketTasks(id, b.id));
+        if (open.length) nodes.push(group(b.name, open));
+      }
+      if (!pending().some((x) => x.projectId === id)) {
+        nodes.push(emptyState('📁', 'Este proyecto no tiene tareas pendientes.'));
+      }
+      const done = data.tasks.filter((x) => x.done && x.projectId === id);
+      if (done.length) {
+        nodes.push(h('details', { class: 'completed-group' },
+          h('summary', null, `Completadas (${done.length})`),
+          h('ul', { class: 'task-list' }, done.map(taskItem))));
+      }
     }
   }
 
   contentEl.replaceChildren(...nodes);
 }
+
+/* ---------- Tablero de depósitos (como Planner) ---------- */
+
+function renderBoard(p) {
+  const board = h('div', { class: 'board' });
+  p.buckets.forEach((b, i) => board.append(bucketColumn(p, b, i)));
+  board.append(addBucketColumn(p));
+  return board;
+}
+
+// Un cuadro de texto que guarda con Enter y cancela con Escape
+function inlineInput({ value = '', placeholder, onSave, onCancel, keepOpen = false }) {
+  const input = h('input', { class: 'bucket-input', placeholder, maxlength: '200', value });
+  let finished = false;
+  const finish = (save) => {
+    if (finished) return;
+    finished = true;
+    if (save && input.value.trim()) onSave(input.value.trim());
+    else onCancel();
+  };
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (keepOpen && input.value.trim()) { onSave(input.value.trim()); return; }
+      finish(true);
+    } else if (e.key === 'Escape') {
+      finish(false);
+    }
+  });
+  // Al salir del cuadro: si sigue en pantalla, guardar (o cerrar si es de "agregar varias")
+  input.addEventListener('blur', () => setTimeout(() => { if (input.isConnected) finish(!keepOpen); }));
+  input.addEventListener('focus', () => input.select(), { once: true });
+  return input;
+}
+
+function bucketColumn(p, b, index) {
+  const open = sortByOrder(bucketTasks(p.id, b.id));
+  const done = bucketTasks(p.id, b.id, true).sort((x, y) => (y.completedAt || 0) - (x.completedAt || 0));
+  const last = p.buckets.length - 1;
+
+  // Encabezado: nombre (toca para renombrar), cantidad y menú ⋯
+  const title = renamingBucket === b.id
+    ? inlineInput({
+        value: b.name,
+        placeholder: 'Nombre del depósito',
+        onSave: (name) => { renameBucket(p.id, b.id, name); renamingBucket = null; render(); },
+        onCancel: () => { renamingBucket = null; render(); },
+      })
+    : h('button', { class: 'bucket-name', title: 'Cambiar nombre',
+        onclick: () => { renamingBucket = b.id; render(); } }, b.name);
+
+  const menuItem = (label, action, opts = {}) => h('button', {
+    class: opts.danger ? 'danger' : null,
+    disabled: !!opts.disabled,
+    onclick: (e) => { e.target.closest('details').open = false; action(); },
+  }, label);
+
+  const menu = h('details', { class: 'bucket-menu' },
+    h('summary', { 'aria-label': 'Opciones del depósito' }, '⋯'),
+    h('div', { class: 'menu-pop' },
+      menuItem('✏️ Cambiar nombre', () => { renamingBucket = b.id; render(); }),
+      menuItem('← Mover a la izquierda', () => moveBucket(p.id, b.id, -1), { disabled: index === 0 }),
+      menuItem('→ Mover a la derecha', () => moveBucket(p.id, b.id, 1), { disabled: index === last }),
+      menuItem('🗑️ Eliminar depósito', () => deleteBucket(p.id, b.id), { danger: true, disabled: last === 0 })));
+
+  const header = h('div', { class: 'bucket-header' },
+    title, h('span', { class: 'bucket-count' }, String(open.length)), menu);
+
+  // "Agregar tarea" arriba de la columna, como en Planner
+  const adder = addingTaskInBucket === b.id
+    ? inlineInput({
+        placeholder: 'Escribe el nombre y presiona Enter',
+        keepOpen: true,
+        onSave: (title) => addTask({ title, projectId: p.id, bucketId: b.id }),
+        onCancel: () => { addingTaskInBucket = null; render(); },
+      })
+    : h('button', { class: 'add-task-btn',
+        onclick: () => { addingTaskInBucket = b.id; render(); } }, '＋ Agregar tarea');
+
+  const list = h('ul', { class: 'task-list bucket-list' }, open.map((t) => draggableCard(t)));
+
+  const column = h('section', { class: 'bucket', 'aria-label': 'Depósito ' + b.name },
+    header, adder, list,
+    done.length ? h('details', { class: 'completed-group' },
+      h('summary', null, `Tareas completadas (${done.length})`),
+      h('ul', { class: 'task-list' }, done.map(taskItem))) : null);
+
+  setupDropZone(column, list, b.id);
+  return column;
+}
+
+function addBucketColumn(p) {
+  return h('div', { class: 'add-bucket' },
+    addingBucket
+      ? inlineInput({
+          placeholder: 'Nombre del nuevo depósito',
+          onSave: (name) => { addBucket(p.id, name); addingBucket = false; render(); },
+          onCancel: () => { addingBucket = false; render(); },
+        })
+      : h('button', { class: 'add-bucket-btn',
+          onclick: () => { addingBucket = true; render(); } }, '＋ Agregar nuevo depósito'));
+}
+
+/* ---------- Arrastrar y soltar tareas entre depósitos ---------- */
+
+const dropIndicator = h('li', { class: 'drop-indicator', 'aria-hidden': 'true' });
+
+function draggableCard(task) {
+  const card = taskItem(task);
+  card.draggable = true;
+  card.dataset.taskId = task.id;
+  card.addEventListener('dragstart', (e) => {
+    dragTaskId = task.id;
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', task.id);
+    requestAnimationFrame(() => card.classList.add('dragging'));
+  });
+  card.addEventListener('dragend', () => {
+    dragTaskId = null;
+    card.classList.remove('dragging');
+    clearDropState();
+  });
+  return card;
+}
+
+// La tarjeta que queda justo debajo del puntero (la nueva irá antes de ella)
+function cardBelow(list, y) {
+  return [...list.querySelectorAll('.task:not(.dragging)')]
+    .find((c) => { const r = c.getBoundingClientRect(); return y < r.top + r.height / 2; }) || null;
+}
+
+function setupDropZone(column, list, bucketId) {
+  column.addEventListener('dragover', (e) => {
+    if (!dragTaskId) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    document.querySelectorAll('.bucket.drag-over').forEach((c) => c !== column && c.classList.remove('drag-over'));
+    column.classList.add('drag-over');
+    list.insertBefore(dropIndicator, cardBelow(list, e.clientY));
+  });
+  column.addEventListener('dragleave', (e) => {
+    if (!column.contains(e.relatedTarget)) { column.classList.remove('drag-over'); dropIndicator.remove(); }
+  });
+  column.addEventListener('drop', (e) => {
+    e.preventDefault();
+    if (!dragTaskId) return;
+    const before = cardBelow(list, e.clientY);
+    const id = dragTaskId;
+    dragTaskId = null;
+    clearDropState();
+    moveTask(id, bucketId, before?.dataset.taskId || null);
+  });
+}
+
+function clearDropState() {
+  dropIndicator.remove();
+  document.querySelectorAll('.bucket.drag-over').forEach((c) => c.classList.remove('drag-over'));
+}
+
+// Cerrar el menú ⋯ de un depósito al tocar fuera de él
+document.addEventListener('click', (e) => {
+  document.querySelectorAll('.bucket-menu[open]').forEach((m) => { if (!m.contains(e.target)) m.open = false; });
+});
 
 function renderAgenda() {
   const y = calMonth.getFullYear(), m = calMonth.getMonth();
@@ -479,7 +774,7 @@ function openTaskDialog(id, defaults = {}) {
   editingTaskId = id;
   const task = id ? data.tasks.find((t) => t.id === id) : null;
   const values = task || {
-    title: '', notes: '', projectId: data.projects[0]?.id || '',
+    title: '', notes: '', projectId: data.projects[0]?.id || '', bucketId: '',
     date: '', time: '', priority: 3, ...defaultsForView(), ...defaults,
   };
 
@@ -492,6 +787,7 @@ function openTaskDialog(id, defaults = {}) {
   taskForm.elements.title.value = values.title;
   taskForm.elements.notes.value = values.notes;
   select.value = projectById(values.projectId) ? values.projectId : '';
+  fillBucketSelect(select.value, values.bucketId);
   taskForm.elements.priority.value = String(values.priority);
   taskForm.elements.date.value = values.date;
   taskForm.elements.time.value = values.time;
@@ -512,6 +808,7 @@ taskForm.addEventListener('submit', (e) => {
     title: f.title.value.trim(),
     notes: f.notes.value.trim(),
     projectId: f.projectId.value,
+    bucketId: f.bucketId.value,
     priority: Number(f.priority.value),
     date: f.date.value,
     time: f.time.value,
@@ -529,6 +826,11 @@ taskForm.addEventListener('submit', (e) => {
   if (!old || old.date !== fields.date || old.time !== fields.time || old.reminder !== fields.reminder) {
     fields.reminderSent = false;
     fields.snoozeUntil = null;
+  }
+
+  // Si la mueves a otro depósito desde aquí, queda al final de ese depósito
+  if (old && (old.projectId !== fields.projectId || old.bucketId !== fields.bucketId)) {
+    fields.order = bucketTasks(fields.projectId, fields.bucketId).length;
   }
 
   if (editingTaskId) updateTask(editingTaskId, fields);
@@ -551,6 +853,16 @@ function updateReminderHint() {
 }
 ['reminder', 'date', 'time'].forEach((name) =>
   taskForm.elements[name].addEventListener('input', updateReminderHint));
+
+// Lista de depósitos del proyecto elegido (se oculta si la tarea no tiene proyecto)
+function fillBucketSelect(projectId, selected) {
+  const buckets = bucketsOf(projectId);
+  const select = taskForm.elements.bucketId;
+  select.replaceChildren(...buckets.map((b) => h('option', { value: b.id }, b.name)));
+  select.value = validBucketId(projectId, selected);
+  $('#bucket-field').hidden = !buckets.length;
+}
+taskForm.elements.projectId.addEventListener('change', (e) => fillBucketSelect(e.target.value, ''));
 
 $('#btn-delete-task').addEventListener('click', () => {
   if (editingTaskId && confirm('¿Eliminar esta tarea?')) {
@@ -592,7 +904,7 @@ projectForm.addEventListener('submit', (e) => {
   if (editingProjectId) {
     Object.assign(projectById(editingProjectId), { name, color });
   } else {
-    const p = { id: uid(), name, color };
+    const p = { id: uid(), name, color, buckets: [newBucket(DEFAULT_BUCKET_NAME)] };
     data.projects.push(p);
     currentView = 'project:' + p.id;
   }

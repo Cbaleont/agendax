@@ -5,7 +5,15 @@
       "name": "chronos",
       "runtimeExecutable": "python",
       "runtimeArgs": ["-m", "http.server", "8080"],
-      "port": 8080
+      "port": 8080,
+      "autoPort": false
+    },
+    {
+      "name": "chronos-pruebas",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["-m", "http.server", "8091"],
+      "port": 8091,
+      "autoPort": false
     }
   ]
 }
