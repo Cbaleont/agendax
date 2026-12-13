@@ -1577,7 +1577,32 @@ $('#input-import').addEventListener('change', async (e) => {
     alert('El archivo no es una copia de seguridad válida.');
     return;
   }
+  importData(imported);
+});
 
+// Enlace directo: http://localhost:8080/?importar=chronos-AAAA-MM-DD.json
+// importa una copia guardada en la carpeta del proyecto, sin buscar el archivo.
+async function handleImportLink() {
+  const params = new URLSearchParams(location.search);
+  const name = params.get('importar');
+  if (!name) return;
+  history.replaceState(null, '', location.pathname);
+  if (!/^chronos-[\w-]+\.json$/.test(name)) {   // solo copias de Chronos de esta misma carpeta
+    alert('Ese enlace no es una copia de seguridad de Chronos.');
+    return;
+  }
+  try {
+    const res = await fetch(name, { cache: 'no-store' });
+    if (!res.ok) throw new Error('no encontrado');
+    const imported = sanitizeData(await res.json());
+    if (!imported) throw new Error('formato');
+    importData(imported);
+  } catch {
+    alert(`No se pudo abrir la copia «${name}». Revisa que el archivo esté en la carpeta Proyecto Chronos.`);
+  }
+}
+
+async function importData(imported) {
   const choice = await askImportMode(imported);
   if (choice === 'merge') {
     const r = mergeData(imported);
@@ -1592,7 +1617,7 @@ $('#input-import').addEventListener('change', async (e) => {
     saveData();
     setView('today');
   }
-});
+}
 
 // Pregunta si combinar o reemplazar. Devuelve 'merge', 'replace' o '' (cancelar)
 function askImportMode(imported) {
@@ -1706,4 +1731,5 @@ saveData();
 render();
 renderNotificationButton();
 handleLaunchParams();
+handleImportLink();
 checkReminders();
