@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="167 162 920 920">
-  <!-- Logo oficial de AgendaX (CODEX): calendario con lista de tareas -->
+  <!-- Logo oficial de AgendaX (CODEX): calendario con un gran check verde -->
   <defs>
     <clipPath id="hoja"><rect x="293" y="304" width="668" height="733" rx="92"/></clipPath>
   </defs>
@@ -13,16 +13,6 @@
     <rect x="437" y="181" width="73" height="182" rx="36.5"/>
     <rect x="744" y="181" width="73" height="182" rx="36.5"/>
   </g>
-  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
-    <g stroke="#12bf3c" stroke-width="38">
-      <polyline points="386,572 425,609 496,536"/>
-      <polyline points="386,722 425,759 496,686"/>
-      <polyline points="386,874 425,911 496,838"/>
-    </g>
-    <g stroke="#787878" stroke-width="40">
-      <line x1="560" y1="577" x2="870" y2="577"/>
-      <line x1="560" y1="727" x2="870" y2="727"/>
-      <line x1="560" y1="879" x2="870" y2="879"/>
-    </g>
-  </g>
+  <polyline points="468,722 580,832 792,608" fill="none" stroke="#12cc48" stroke-width="124"
+            stroke-linecap="round" stroke-linejoin="round"/>
 </svg>
