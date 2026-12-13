@@ -5,7 +5,8 @@
    ---------------------------------------------------------------------
    Los datos se guardan en el navegador (localStorage) con esta forma:
    {
-     projects: [{ id, name, color, buckets: [{ id, name }] }],
+     groups:   [{ id, name, collapsed }],            (nivel por encima de los proyectos)
+     projects: [{ id, name, color, groupId, buckets: [{ id, name }] }],
      tasks:    [{ id, title, notes, projectId, bucketId, order, date: "AAAA-MM-DD",
                   time: "HH:MM", priority: 1|2|3, done, createdAt, completedAt,
                   reminder: minutos antes (o null), reminderSent, snoozeUntil,
@@ -118,6 +119,11 @@ function sanitizeData(d) {
   if (!d || !Array.isArray(d.projects) || !Array.isArray(d.tasks)) return null;
   const isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
   const isTime = (s) => typeof s === 'string' && /^\d{2}:\d{2}$/.test(s);
+  // Los grupos son opcionales: las copias antiguas no los tienen
+  const groups = (Array.isArray(d.groups) ? d.groups : [])
+    .filter((g) => g && typeof g.id === 'string' && typeof g.name === 'string' && g.name.trim())
+    .map((g) => ({ id: g.id, name: g.name.trim().slice(0, 60), collapsed: !!g.collapsed }));
+  const groupIds = new Set(groups.map((g) => g.id));
   const projects = d.projects
     .filter((p) => p && typeof p.id === 'string' && typeof p.name === 'string')
     .map((p) => {
@@ -126,7 +132,8 @@ function sanitizeData(d) {
         .map((b) => ({ id: b.id, name: b.name.slice(0, 60) }));
       // Todo proyecto necesita al menos un depósito (los proyectos antiguos no tenían)
       if (!buckets.length) buckets.push(newBucket(DEFAULT_BUCKET_NAME));
-      return { id: p.id, name: p.name.slice(0, 60), color: safeColor(p.color), buckets };
+      const groupId = groupIds.has(p.groupId) ? p.groupId : '';
+      return { id: p.id, name: p.name.slice(0, 60), color: safeColor(p.color), groupId, buckets };
     });
   const bucketsByProject = Object.fromEntries(projects.map((p) => [p.id, p.buckets]));
   const tasks = d.tasks
@@ -156,7 +163,7 @@ function sanitizeData(d) {
     const buckets = bucketsByProject[t.projectId] || [];
     t.bucketId = buckets.some((b) => b.id === t.bucketId) ? t.bucketId : (buckets[0]?.id || '');
   }
-  return { projects, tasks };
+  return { groups, projects, tasks };
 }
 
 // Revisa la lista de pasos de una tarea
@@ -344,6 +351,10 @@ function shortRepeat(r) {
    ===================================================================== */
 
 const projectById = (id) => data.projects.find((p) => p.id === id);
+const groupById = (id) => data.groups.find((g) => g.id === id);
+const projectsOfGroup = (groupId) => data.projects.filter((p) => (p.groupId || '') === groupId);
+// Proyectos en el orden del menú: primero los de cada grupo, al final los que no tienen grupo
+const projectsInMenuOrder = () => [...data.groups.flatMap((g) => projectsOfGroup(g.id)), ...projectsOfGroup('')];
 const pending = () => data.tasks.filter((t) => !t.done);
 const bucketsOf = (projectId) => projectById(projectId)?.buckets || [];
 const bucketById = (projectId, bucketId) => bucketsOf(projectId).find((b) => b.id === bucketId);
@@ -526,6 +537,10 @@ function defaultsForView() {
   if (currentView === 'today') return { date: todayStr() };
   if (currentView === 'agenda') return { date: selectedDay };
   if (currentView.startsWith('project:')) return { projectId: currentView.slice(8) };
+  if (currentView.startsWith('group:')) {
+    const first = projectsOfGroup(currentView.slice(6))[0];
+    if (first) return { projectId: first.id };
+  }
   return {};
 }
 
@@ -575,16 +590,43 @@ function renderSidebar() {
   setCount('#count-upcoming', upcomingTasks().length);
   setCount('#count-all', pending().length);
 
-  const nav = $('#nav-projects');
-  nav.replaceChildren(...data.projects.map((p) => {
+  const projectButton = (p, nested) => {
     const n = pending().filter((t) => t.projectId === p.id).length;
-    const btn = h('button', { class: currentView === 'project:' + p.id ? 'active' : '' },
+    const btn = h('button', { class: (currentView === 'project:' + p.id ? 'active' : '') + (nested ? ' nested' : '') },
       h('span', { class: 'ico' }, dot(p.color)),
       h('span', { class: 'label' }, p.name),
       h('span', { class: 'count' }, n || ''));
     btn.addEventListener('click', () => setView('project:' + p.id));
     return btn;
-  }));
+  };
+
+  // Cada grupo es un encabezado que se puede abrir y cerrar, con sus proyectos debajo
+  const groupBlocks = data.groups.map((g) => {
+    const projects = projectsOfGroup(g.id);
+    const ids = new Set(projects.map((p) => p.id));
+    const n = pending().filter((t) => ids.has(t.projectId)).length;
+    const toggle = h('button', {
+      class: 'group-toggle', 'aria-expanded': String(!g.collapsed),
+      'aria-label': g.collapsed ? `Mostrar proyectos de ${g.name}` : `Ocultar proyectos de ${g.name}`,
+      onclick: () => { g.collapsed = !g.collapsed; saveData(); renderSidebar(); },
+    }, g.collapsed ? '▸' : '▾');
+    const head = h('button', { class: 'group-name' + (currentView === 'group:' + g.id ? ' active' : '') },
+      h('span', { class: 'ico' }, '📁'),
+      h('span', { class: 'label' }, g.name),
+      h('span', { class: 'count' }, n || ''));
+    head.addEventListener('click', () => setView('group:' + g.id));
+    return h('div', { class: 'group-block' },
+      h('div', { class: 'group-row' }, toggle, head),
+      g.collapsed ? null : (projects.length
+        ? projects.map((p) => projectButton(p, true))
+        : h('div', { class: 'group-empty' }, 'Sin proyectos')));
+  });
+
+  const loose = projectsOfGroup('');
+  $('#nav-projects').replaceChildren(
+    ...groupBlocks,
+    data.groups.length && loose.length ? h('div', { class: 'group-loose-title' }, 'Sin grupo') : null,
+    ...loose.map((p) => projectButton(p, false)));
 }
 
 function renderHeader() {
@@ -596,10 +638,18 @@ function renderHeader() {
     case 'agenda': title = 'Agenda'; subtitle = 'Toca un día para ver sus tareas'; break;
     case 'all': title = 'Todas las tareas'; subtitle = `${pending().length} pendientes`; break;
     case 'done': title = 'Completadas'; subtitle = `${data.tasks.length - pending().length} tareas terminadas`; break;
-    default: {
+    default: if (currentView.startsWith('group:')) {
+      const g = groupById(currentView.slice(6));
+      const projects = g ? projectsOfGroup(g.id) : [];
+      const ids = new Set(projects.map((p) => p.id));
+      title = g ? g.name : 'Grupo';
+      subtitle = g ? `Grupo · ${projects.length} ${projects.length === 1 ? 'proyecto' : 'proyectos'} · ` +
+        `${pending().filter((x) => ids.has(x.projectId)).length} pendientes` : '';
+    } else {
       const p = projectById(currentView.slice(8));
+      const g = p && groupById(p.groupId);
       title = p ? p.name : 'Proyecto';
-      subtitle = p ? `${pending().filter((x) => x.projectId === p.id).length} pendientes` : '';
+      subtitle = p ? `${g ? '📁 ' + g.name + ' · ' : ''}${pending().filter((x) => x.projectId === p.id).length} pendientes` : '';
     }
   }
   $('#view-title').textContent = title;
@@ -695,9 +745,10 @@ function renderContent() {
     if (!nodes.length) nodes.push(emptyState('🌤️', 'No tienes tareas en los próximos 7 días.'));
 
   } else if (currentView === 'all') {
-    for (const p of data.projects) {
+    for (const p of projectsInMenuOrder()) {
       const tasks = sortTasks(pending().filter((x) => x.projectId === p.id));
-      if (tasks.length) nodes.push(group(p.name, tasks, { color: p.color }));
+      const g = groupById(p.groupId);
+      if (tasks.length) nodes.push(group((g ? g.name + ' › ' : '') + p.name, tasks, { color: p.color }));
     }
     const orphan = sortTasks(pending().filter((x) => !projectById(x.projectId)));
     if (orphan.length) nodes.push(group('Sin proyecto', orphan));
@@ -715,6 +766,25 @@ function renderContent() {
 
   } else if (currentView === 'agenda') {
     nodes.push(...renderAgenda());
+
+  } else if (currentView.startsWith('group:')) {
+    const g = groupById(currentView.slice(6));
+    if (!g) { setView('today'); return; }
+    nodes.push(h('div', { class: 'content-actions' },
+      h('button', { class: 'btn small', onclick: () => openProjectDialog(null, g.id) }, '＋ Nuevo proyecto en este grupo'),
+      h('button', { class: 'btn small', onclick: () => openGroupDialog(g.id) }, '✏️ Editar grupo')));
+    const projects = projectsOfGroup(g.id);
+    for (const p of projects) {
+      const tasks = sortTasks(pending().filter((x) => x.projectId === p.id));
+      const title = h('button', { class: 'link-btn group-project-link', onclick: () => setView('project:' + p.id) }, p.name + ' ›');
+      nodes.push(tasks.length
+        ? group(title, tasks, { color: p.color })
+        : h('div', { class: 'group' }, h('div', { class: 'group-header' }, dot(p.color), title,
+            h('span', { class: 'muted' }, 'sin tareas pendientes'))));
+    }
+    if (!projects.length) {
+      nodes.push(emptyState('📁', 'Este grupo aún no tiene proyectos. Crea uno con el botón de arriba, o abre un proyecto, toca "Editar proyecto" y elige este grupo.'));
+    }
 
   } else if (currentView.startsWith('project:')) {
     const id = currentView.slice(8);
@@ -1299,11 +1369,18 @@ $('#btn-delete-task').addEventListener('click', () => {
    7. VENTANA DE PROYECTO
    ===================================================================== */
 
-function openProjectDialog(id) {
+function openProjectDialog(id, defaultGroupId = '') {
   editingProjectId = id;
   const p = id ? projectById(id) : null;
   $('#project-dialog-title').textContent = p ? 'Editar proyecto' : 'Nuevo proyecto';
   projectForm.elements.name.value = p ? p.name : '';
+  const groupSelect = projectForm.elements.groupId;
+  groupSelect.replaceChildren(
+    h('option', { value: '' }, 'Sin grupo'),
+    ...data.groups.map((g) => h('option', { value: g.id }, g.name)));
+  // Un proyecto nuevo creado desde la vista de un grupo queda en ese grupo
+  const fromView = currentView.startsWith('group:') ? currentView.slice(6) : '';
+  groupSelect.value = p ? (p.groupId || '') : (defaultGroupId || fromView);
   const current = p ? p.color : COLORS[data.projects.length % COLORS.length];
 
   $('#swatches').replaceChildren(...COLORS.map((c) => {
@@ -1323,11 +1400,12 @@ projectForm.addEventListener('submit', (e) => {
   e.preventDefault();
   const name = projectForm.elements.name.value.trim();
   const color = projectForm.querySelector('input[name="color"]:checked')?.value || COLORS[0];
+  const groupId = groupById(projectForm.elements.groupId.value) ? projectForm.elements.groupId.value : '';
   if (!name) return;
   if (editingProjectId) {
-    Object.assign(projectById(editingProjectId), { name, color });
+    Object.assign(projectById(editingProjectId), { name, color, groupId });
   } else {
-    const p = { id: uid(), name, color, buckets: [newBucket(DEFAULT_BUCKET_NAME)] };
+    const p = { id: uid(), name, color, groupId, buckets: [newBucket(DEFAULT_BUCKET_NAME)] };
     data.projects.push(p);
     currentView = 'project:' + p.id;
   }
@@ -1350,6 +1428,58 @@ $('#btn-delete-project').addEventListener('click', () => {
   projectDialog.close();
   setView('today');
 });
+
+
+/* ---------- Grupos ---------- */
+
+const groupDialog = $('#group-dialog');
+const groupForm = $('#group-form');
+let editingGroupId = null;
+
+function openGroupDialog(id) {
+  editingGroupId = id;
+  const g = id ? groupById(id) : null;
+  $('#group-dialog-title').textContent = g ? 'Editar grupo' : 'Nuevo grupo';
+  groupForm.elements.name.value = g ? g.name : '';
+  $('#btn-delete-group').hidden = !g;
+  groupDialog.showModal();
+  groupForm.elements.name.focus();
+}
+
+groupForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const name = groupForm.elements.name.value.trim().slice(0, 60);
+  if (!name) return;
+  if (editingGroupId) {
+    groupById(editingGroupId).name = name;
+  } else {
+    const g = { id: uid(), name, collapsed: false };
+    data.groups.push(g);
+    currentView = 'group:' + g.id;
+  }
+  saveData();
+  groupDialog.close();
+  closeSidebar();
+  render();
+});
+
+// Al eliminar un grupo, sus proyectos y tareas NO se borran: quedan "Sin grupo"
+$('#btn-delete-group').addEventListener('click', () => {
+  const g = groupById(editingGroupId);
+  if (!g) return;
+  const projects = projectsOfGroup(g.id);
+  const msg = projects.length
+    ? `¿Eliminar el grupo «${g.name}»?\n\nSus ${projects.length} proyectos y sus tareas NO se borran: quedarán "Sin grupo".`
+    : `¿Eliminar el grupo «${g.name}»?`;
+  if (!confirm(msg)) return;
+  projects.forEach((p) => { p.groupId = ''; });
+  data.groups = data.groups.filter((x) => x.id !== g.id);
+  saveData();
+  groupDialog.close();
+  setView('today');
+});
+
+$('#btn-new-group').addEventListener('click', () => openGroupDialog(null));
 
 
 /* =====================================================================
@@ -1637,16 +1767,26 @@ function askImportMode(imported) {
 // - Una tarea que ya existe (mismo id, o mismo título y fecha en el mismo proyecto) no se repite.
 function mergeData(imported) {
   const norm = (s) => s.trim().toLowerCase();
-  const projectMap = {};  // id del archivo → id actual
+  const groupMap = {};    // id del archivo → id actual
+  const projectMap = {};
   const bucketMap = {};
   let newProjects = 0;
+
+  // Los grupos con el mismo nombre se unen
+  for (const g of imported.groups || []) {
+    let target = groupById(g.id) || data.groups.find((x) => norm(x.name) === norm(g.name));
+    if (!target) { target = { ...g }; data.groups.push(target); }
+    groupMap[g.id] = target.id;
+  }
 
   for (const p of imported.projects) {
     let target = projectById(p.id) || data.projects.find((x) => norm(x.name) === norm(p.name));
     if (!target) {
-      target = { ...p, buckets: [] };
+      target = { ...p, groupId: groupMap[p.groupId] || '', buckets: [] };
       data.projects.push(target);
       newProjects++;
+    } else if (!target.groupId && groupMap[p.groupId]) {
+      target.groupId = groupMap[p.groupId];   // si tu proyecto no tenía grupo, toma el del archivo
     }
     projectMap[p.id] = target.id;
     for (const b of p.buckets) {

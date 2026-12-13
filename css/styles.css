@@ -483,6 +483,26 @@ dialog .steps-list .step-text { flex: 1; min-width: 0; padding: 6px 9px; font-si
 dialog .steps-list .step-text.done { text-decoration: line-through; color: var(--muted); }
 dialog .step-new { font-size: 14px; border-style: dashed; }
 
+/* ===== Grupos en el menú ===== */
+.section-actions { display: flex; gap: 2px; }
+.group-block { display: flex; flex-direction: column; gap: 2px; margin-bottom: 4px; }
+.group-row { display: flex; align-items: center; gap: 0; }
+.nav .group-toggle {
+  width: 22px; flex: 0 0 22px; height: 34px;
+  justify-content: center; padding: 0;
+  color: var(--muted); font-size: 12px;
+}
+.nav .group-toggle:hover { background: var(--border); color: var(--text); }
+.nav .group-name { flex: 1; min-width: 0; width: auto; font-weight: 600; padding-left: 4px; }
+.nav button.nested { padding-left: 34px; }
+.group-empty { font-size: 12px; color: var(--muted); padding: 4px 0 4px 38px; }
+.group-loose-title {
+  font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase;
+  color: var(--muted); margin: 10px 10px 4px;
+}
+.group-project-link { padding: 0; font-size: 14px; font-weight: 600; color: var(--text); }
+.group-project-link:hover { background: none; text-decoration: underline; }
+
 /* ===== Importar copia ===== */
 .import-form p { margin: 0; font-size: 14px; }
 .import-option {

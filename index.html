@@ -35,8 +35,11 @@
       </nav>
 
       <div class="section-title">
-        <span>Proyectos</span>
-        <button class="icon-btn small" id="btn-new-project" title="Nuevo proyecto" aria-label="Nuevo proyecto">＋</button>
+        <span>Grupos y proyectos</span>
+        <span class="section-actions">
+          <button class="icon-btn small" id="btn-new-group" title="Nuevo grupo" aria-label="Nuevo grupo">📁</button>
+          <button class="icon-btn small" id="btn-new-project" title="Nuevo proyecto" aria-label="Nuevo proyecto">＋</button>
+        </span>
       </div>
       <nav class="nav" id="nav-projects"></nav>
 
@@ -175,12 +178,32 @@
     </form>
   </dialog>
 
+  <!-- VENTANA: crear / editar grupo -->
+  <dialog id="group-dialog">
+    <form id="group-form">
+      <h2 id="group-dialog-title">Nuevo grupo</h2>
+      <label>Nombre del grupo
+        <input name="name" required maxlength="60" autocomplete="off" placeholder="Ej.: Empresa, Personal, Casa">
+      </label>
+      <small class="hint">Un grupo reúne varios proyectos. Después, en cada proyecto eliges a qué grupo pertenece.</small>
+      <div class="dialog-actions">
+        <button type="button" class="btn danger" id="btn-delete-group">Eliminar</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn" data-close>Cancelar</button>
+        <button type="submit" class="btn primary">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- VENTANA: crear / editar proyecto -->
   <dialog id="project-dialog">
     <form id="project-form">
       <h2 id="project-dialog-title">Nuevo proyecto</h2>
       <label>Nombre
         <input name="name" required maxlength="60" autocomplete="off">
+      </label>
+      <label>Grupo
+        <select name="groupId"></select>
       </label>
       <fieldset>
         <legend>Color</legend>
