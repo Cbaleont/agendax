@@ -1,5 +1,28 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#4f46e5"/>
-  <rect x="136" y="128" width="240" height="272" rx="36" fill="#fff" opacity=".95"/>
-  <path d="M184 268l44 44 100-104" fill="none" stroke="#4f46e5" stroke-width="36" stroke-linecap="round" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="167 162 920 920">
+  <!-- Logo oficial de AgendaX (CODEX): calendario con lista de tareas -->
+  <defs>
+    <clipPath id="hoja"><rect x="293" y="304" width="668" height="733" rx="92"/></clipPath>
+  </defs>
+  <rect x="267" y="278" width="720" height="759" rx="118" fill="#fff" stroke="#787878" stroke-width="52"/>
+  <rect x="293" y="304" width="668" height="162" fill="#f80000" clip-path="url(#hoja)"/>
+  <g fill="#fff">
+    <rect x="422" y="290" width="103" height="98" rx="51"/>
+    <rect x="729" y="290" width="103" height="98" rx="51"/>
+  </g>
+  <g fill="#787878">
+    <rect x="437" y="181" width="73" height="182" rx="36.5"/>
+    <rect x="744" y="181" width="73" height="182" rx="36.5"/>
+  </g>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <g stroke="#12bf3c" stroke-width="38">
+      <polyline points="386,572 425,609 496,536"/>
+      <polyline points="386,722 425,759 496,686"/>
+      <polyline points="386,874 425,911 496,838"/>
+    </g>
+    <g stroke="#787878" stroke-width="40">
+      <line x1="560" y1="577" x2="870" y2="577"/>
+      <line x1="560" y1="727" x2="870" y2="727"/>
+      <line x1="560" y1="879" x2="870" y2="879"/>
+    </g>
+  </g>
 </svg>

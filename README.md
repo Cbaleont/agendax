@@ -29,7 +29,8 @@ de la versión local a la de internet, usa **Exportar** en una e **Importar**
 | `js/app.js` | La lógica: guardar tareas, dibujar las vistas, la agenda |
 | `manifest.json` | Hace que la app se pueda instalar con su nombre e ícono |
 | `sw.js` | Permite que la app abra sin internet |
-| `icons/icon.svg` | El ícono |
+| `icons/icon.svg` | El logo oficial de AgendaX (dibujo) |
+| `icons/agendax-logo.png` | El logo en alta resolución |
 
 ## Cómo abrirla en tu PC
 
