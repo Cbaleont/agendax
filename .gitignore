@@ -1,6 +1,7 @@
 # Archivos que Git no debe guardar
 
 # Copias de seguridad exportadas desde la app (contienen tus datos personales)
+agendax-*.json
 chronos-*.json
 mis-pendientes-*.json
 

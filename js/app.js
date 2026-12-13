@@ -1,7 +1,7 @@
 'use strict';
 
 /* =====================================================================
-   CHRONOS — lógica de la aplicación
+   AGENDAX — lógica de la aplicación (un producto de CODEX)
    ---------------------------------------------------------------------
    Los datos se guardan en el navegador (localStorage) con esta forma:
    {
@@ -20,8 +20,10 @@
    }
    ===================================================================== */
 
-const STORAGE_KEY = 'chronos-v1';
-const OLD_STORAGE_KEY = 'mis-pendientes-v1';  // nombre anterior de la app: se migra una sola vez
+const STORAGE_KEY = 'agendax-v1';
+// Nombres anteriores de la app (Chronos, Mis Pendientes): sus datos se pasan solos a AgendaX.
+// La copia vieja NO se borra, queda como respaldo en el navegador.
+const OLD_STORAGE_KEYS = ['chronos-v1', 'mis-pendientes-v1'];
 const COLORS = ['#4f46e5', '#0ea5e9', '#10b981', '#f59e0b', '#ef4444', '#ec4899', '#8b5cf6', '#64748b'];
 const PRIORITY_LABEL = { 1: '🔴 Alta', 2: '🟠 Media', 3: '⚪ Normal' };
 const DEFAULT_REMINDER_HOUR = '09:00';  // hora del aviso si la tarea no tiene hora
@@ -33,7 +35,8 @@ const REMINDER_OPTIONS = [
 ];
 const REMINDER_VALUES = REMINDER_OPTIONS.map(([v]) => v).filter((v) => v !== null);
 const DEFAULT_BUCKET_NAME = 'Tareas pendientes';  // depósito que tiene todo proyecto nuevo
-const LAYOUT_KEY = 'chronos-layout';              // recuerda si ves los proyectos en tablero o lista
+const LAYOUT_KEY = 'agendax-layout';              // recuerda si ves los proyectos en tablero o lista
+const OLD_LAYOUT_KEY = 'chronos-layout';
 
 // ---------- Estado de la app ----------
 // (se llenan al final del archivo, cuando todas las funciones ya existen)
@@ -43,7 +46,7 @@ let calMonth;
 let selectedDay;
 let editingTaskId = null;
 let editingProjectId = null;
-let projectLayout = localStorage.getItem(LAYOUT_KEY) === 'list' ? 'list' : 'board';
+let projectLayout = (localStorage.getItem(LAYOUT_KEY) ?? localStorage.getItem(OLD_LAYOUT_KEY)) === 'list' ? 'list' : 'board';
 let addingTaskInBucket = null;  // depósito donde está abierto el cuadro "Agregar tarea"
 let renamingBucket = null;      // depósito al que le estás cambiando el nombre
 let addingBucket = false;       // cuadro "Agregar nuevo depósito" abierto
@@ -69,7 +72,8 @@ function uid() {
 
 function loadData() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(OLD_STORAGE_KEY);
+    let raw = localStorage.getItem(STORAGE_KEY);
+    for (const key of OLD_STORAGE_KEYS) raw ??= localStorage.getItem(key);
     if (raw) {
       const parsed = sanitizeData(JSON.parse(raw));
       if (parsed) return parsed;
@@ -654,7 +658,7 @@ function renderHeader() {
   }
   $('#view-title').textContent = title;
   $('#view-subtitle').textContent = subtitle;
-  document.title = `${title} · Chronos`;
+  document.title = `${title} · AgendaX`;
 }
 
 function taskItem(task) {
@@ -1779,7 +1783,7 @@ document.addEventListener('visibilitychange', () => {
 
 $('#btn-export').addEventListener('click', () => {
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-  const a = h('a', { href: URL.createObjectURL(blob), download: `chronos-${todayStr()}.json` });
+  const a = h('a', { href: URL.createObjectURL(blob), download: `agendax-${todayStr()}.json` });
   document.body.append(a);
   a.click();
   a.remove();
@@ -1801,15 +1805,17 @@ $('#input-import').addEventListener('change', async (e) => {
   importData(imported);
 });
 
-// Enlace directo: http://localhost:8080/?importar=chronos-AAAA-MM-DD.json
+// Enlace directo: http://localhost:8080/?importar=agendax-AAAA-MM-DD.json
 // importa una copia guardada en la carpeta del proyecto, sin buscar el archivo.
+// Solo funciona en tu PC (localhost): en internet las copias no se publican.
 async function handleImportLink() {
   const params = new URLSearchParams(location.search);
   const name = params.get('importar');
   if (!name) return;
   history.replaceState(null, '', location.pathname);
-  if (!/^chronos-[\w-]+\.json$/.test(name)) {   // solo copias de Chronos de esta misma carpeta
-    alert('Ese enlace no es una copia de seguridad de Chronos.');
+  if (!['localhost', '127.0.0.1'].includes(location.hostname)) return;
+  if (!/^(agendax|chronos)-[\w-]+\.json$/.test(name)) {   // solo copias de AgendaX (o de Chronos) de esta carpeta
+    alert('Ese enlace no es una copia de seguridad de AgendaX.');
     return;
   }
   try {
@@ -1819,7 +1825,7 @@ async function handleImportLink() {
     if (!imported) throw new Error('formato');
     importData(imported);
   } catch {
-    alert(`No se pudo abrir la copia «${name}». Revisa que el archivo esté en la carpeta Proyecto Chronos.`);
+    alert(`No se pudo abrir la copia «${name}». Revisa que el archivo esté en la carpeta del proyecto.`);
   }
 }
 

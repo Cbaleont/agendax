@@ -1,6 +1,24 @@
-# Chronos
+# AgendaX
 
-App para organizar proyectos, tareas y agenda. Funciona en PC y celular (PWA).
+Un producto de CODEX. App para organizar grupos, proyectos, tareas y agenda.
+Funciona en PC y celular (PWA). Antes se llamaba "Chronos": al abrirla por
+primera vez, los datos guardados con el nombre anterior se pasan solos a AgendaX.
+
+## Publicar en internet (GitHub Pages)
+
+La app no necesita compilarse: se publican los mismos archivos de esta carpeta
+que están guardados en Git. **Nunca** subas la carpeta completa a mano: tiene
+copias de seguridad con datos personales (`agendax-*.json`, `chronos-*.json`),
+que Git ignora a propósito.
+
+1. Repositorio en GitHub llamado `agendax`.
+2. `git push` de la rama `main`.
+3. En GitHub: Settings → Pages → Deploy from a branch → `main` / `(root)`.
+4. Queda en `https://<usuario>.github.io/agendax/`.
+
+Los datos se guardan en el navegador de cada sitio: para pasar las tareas
+de la versión local a la de internet, usa **Exportar** en una e **Importar**
+(Combinar) en la otra.
 
 ## Archivos
 

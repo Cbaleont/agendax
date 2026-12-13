@@ -1,7 +1,7 @@
 {
-  "name": "Chronos",
-  "short_name": "Chronos",
-  "description": "Chronos: proyectos, tareas, recordatorios y agenda",
+  "name": "AgendaX",
+  "short_name": "AgendaX",
+  "description": "AgendaX: proyectos, tareas, recordatorios y agenda",
   "lang": "es",
   "start_url": "./",
   "scope": "./",
