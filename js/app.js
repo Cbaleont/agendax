@@ -627,9 +627,12 @@ function renderSidebar() {
   });
 
   const loose = projectsOfGroup('');
+  // (replaceChildren escribiría "null" como texto, por eso el título "Sin grupo" va aparte)
+  const looseTitle = data.groups.length && loose.length
+    ? [h('div', { class: 'group-loose-title' }, 'Sin grupo')] : [];
   $('#nav-projects').replaceChildren(
     ...groupBlocks,
-    data.groups.length && loose.length ? h('div', { class: 'group-loose-title' }, 'Sin grupo') : null,
+    ...looseTitle,
     ...loose.map((p) => projectButton(p, false)));
 }
 
