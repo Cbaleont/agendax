@@ -500,6 +500,9 @@ dialog .step-new { font-size: 14px; border-style: dashed; }
   font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase;
   color: var(--muted); margin: 10px 10px 4px;
 }
+.project-column { border-top: 4px solid var(--c, var(--primary)); }
+.project-column .bucket-header .dot { margin-left: 4px; }
+.column-empty { margin: 4px 6px; font-size: 13px; color: var(--muted); }
 .group-project-link { padding: 0; font-size: 14px; font-weight: 600; color: var(--text); }
 .group-project-link:hover { background: none; text-decoration: underline; }
 

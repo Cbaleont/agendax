@@ -770,11 +770,21 @@ function renderContent() {
   } else if (currentView.startsWith('group:')) {
     const g = groupById(currentView.slice(6));
     if (!g) { setView('today'); return; }
+    const layoutBtn = (value, label) => h('button', {
+      class: projectLayout === value ? 'active' : '',
+      'aria-pressed': String(projectLayout === value),
+      onclick: () => { projectLayout = value; localStorage.setItem(LAYOUT_KEY, value); render(); },
+    }, label);
     nodes.push(h('div', { class: 'content-actions' },
-      h('button', { class: 'btn small', onclick: () => openProjectDialog(null, g.id) }, '＋ Nuevo proyecto en este grupo'),
+      h('div', { class: 'view-switch', role: 'group', 'aria-label': 'Forma de ver el grupo' },
+        layoutBtn('board', '🗂️ Tablero'), layoutBtn('list', '☰ Lista')),
+      projectLayout === 'board' ? null
+        : h('button', { class: 'btn small', onclick: () => openProjectDialog(null, g.id) }, '＋ Nuevo proyecto'),
       h('button', { class: 'btn small', onclick: () => openGroupDialog(g.id) }, '✏️ Editar grupo')));
     const projects = projectsOfGroup(g.id);
-    for (const p of projects) {
+    if (projectLayout === 'board') {
+      nodes.push(renderGroupBoard(g, projects));
+    } else for (const p of projects) {
       const tasks = sortTasks(pending().filter((x) => x.projectId === p.id));
       const title = h('button', { class: 'link-btn group-project-link', onclick: () => setView('project:' + p.id) }, p.name + ' ›');
       nodes.push(tasks.length
@@ -782,8 +792,8 @@ function renderContent() {
         : h('div', { class: 'group' }, h('div', { class: 'group-header' }, dot(p.color), title,
             h('span', { class: 'muted' }, 'sin tareas pendientes'))));
     }
-    if (!projects.length) {
-      nodes.push(emptyState('📁', 'Este grupo aún no tiene proyectos. Crea uno con el botón de arriba, o abre un proyecto, toca "Editar proyecto" y elige este grupo.'));
+    if (!projects.length && projectLayout !== 'board') {
+      nodes.push(emptyState('📁', 'Este grupo aún no tiene proyectos. Crea uno en la vista Tablero, o abre un proyecto, toca "Editar proyecto" y elige este grupo.'));
     }
 
   } else if (currentView.startsWith('project:')) {
@@ -923,6 +933,87 @@ function addBucketColumn(p) {
         })
       : h('button', { class: 'add-bucket-btn',
           onclick: () => { addingBucket = true; render(); } }, '＋ Agregar nuevo depósito'));
+}
+
+/* ---------- Tablero de un grupo: cada proyecto es una columna ---------- */
+
+let addingTaskInProject = null;  // proyecto (columna del grupo) con el cuadro "Agregar tarea" abierto
+
+function renderGroupBoard(g, projects) {
+  const board = h('div', { class: 'board' });
+  projects.forEach((p, i) => board.append(projectColumn(p, i, projects.length - 1)));
+  board.append(h('div', { class: 'add-bucket' },
+    h('button', { class: 'add-bucket-btn', onclick: () => openProjectDialog(null, g.id) }, '＋ Agregar nuevo proyecto')));
+  return board;
+}
+
+// Cambia el orden de un proyecto dentro de su grupo (dir = -1 izquierda, 1 derecha)
+function moveProjectInGroup(projectId, dir) {
+  const p = projectById(projectId);
+  const siblings = projectsOfGroup(p.groupId || '');
+  const other = siblings[siblings.indexOf(p) + dir];
+  if (!other) return;
+  const a = data.projects.indexOf(p), b = data.projects.indexOf(other);
+  [data.projects[a], data.projects[b]] = [data.projects[b], data.projects[a]];
+  saveData();
+  render();
+}
+
+function projectColumn(p, index, last) {
+  const open = sortTasks(pending().filter((t) => t.projectId === p.id));
+
+  const menuItem = (label, action, opts = {}) => h('button', {
+    disabled: !!opts.disabled,
+    onclick: (e) => { e.target.closest('details').open = false; action(); },
+  }, label);
+  const menu = h('details', { class: 'bucket-menu' },
+    h('summary', { 'aria-label': 'Opciones del proyecto' }, '⋯'),
+    h('div', { class: 'menu-pop' },
+      menuItem('📂 Abrir proyecto', () => setView('project:' + p.id)),
+      menuItem('✏️ Editar proyecto', () => openProjectDialog(p.id)),
+      menuItem('← Mover a la izquierda', () => moveProjectInGroup(p.id, -1), { disabled: index === 0 }),
+      menuItem('→ Mover a la derecha', () => moveProjectInGroup(p.id, 1), { disabled: index === last })));
+
+  const header = h('div', { class: 'bucket-header' },
+    dot(p.color),
+    h('button', { class: 'bucket-name', title: 'Abrir proyecto', onclick: () => setView('project:' + p.id) }, p.name),
+    h('span', { class: 'bucket-count' }, String(open.length)), menu);
+
+  const adder = addingTaskInProject === p.id
+    ? inlineInput({
+        placeholder: 'Escribe el nombre y presiona Enter',
+        keepOpen: true,
+        onSave: (title) => addTask({ title, projectId: p.id }),
+        onCancel: () => { addingTaskInProject = null; render(); },
+      })
+    : h('button', { class: 'add-task-btn',
+        onclick: () => { addingTaskInProject = p.id; render(); } }, '＋ Agregar tarea');
+
+  const list = h('ul', { class: 'task-list bucket-list' }, open.map((t) => draggableCard(t)));
+  const column = h('section', { class: 'bucket project-column', color: p.color, 'aria-label': 'Proyecto ' + p.name },
+    header, adder, list,
+    open.length ? null : h('p', { class: 'column-empty' }, 'Sin tareas pendientes'));
+
+  // Soltar una tarea aquí la pasa a este proyecto (a su primer depósito)
+  column.addEventListener('dragover', (e) => {
+    if (!dragTaskId) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    document.querySelectorAll('.bucket.drag-over').forEach((c) => c !== column && c.classList.remove('drag-over'));
+    column.classList.add('drag-over');
+  });
+  column.addEventListener('dragleave', (e) => {
+    if (!column.contains(e.relatedTarget)) column.classList.remove('drag-over');
+  });
+  column.addEventListener('drop', (e) => {
+    e.preventDefault();
+    const id = dragTaskId;
+    dragTaskId = null;
+    clearDropState();
+    const task = data.tasks.find((t) => t.id === id);
+    if (task && task.projectId !== p.id) updateTask(id, { projectId: p.id, bucketId: '' });
+  });
+  return column;
 }
 
 /* ---------- Arrastrar y soltar tareas entre depósitos ---------- */
