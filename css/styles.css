@@ -483,6 +483,14 @@ dialog .steps-list .step-text { flex: 1; min-width: 0; padding: 6px 9px; font-si
 dialog .steps-list .step-text.done { text-decoration: line-through; color: var(--muted); }
 dialog .step-new { font-size: 14px; border-style: dashed; }
 
+/* ===== Importar copia ===== */
+.import-form p { margin: 0; font-size: 14px; }
+.import-option {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 3px;
+  text-align: left; white-space: normal; padding: 12px 14px;
+}
+.import-option small { font-weight: 400; font-size: 13px; opacity: .85; }
+
 /* ===== Celular y pantallas pequeñas ===== */
 @media (max-width: 760px) {
   .sidebar {

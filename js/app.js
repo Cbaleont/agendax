@@ -1569,17 +1569,84 @@ $('#input-import').addEventListener('change', async (e) => {
   const file = e.target.files[0];
   e.target.value = '';
   if (!file) return;
+  let imported;
   try {
-    const imported = sanitizeData(JSON.parse(await file.text()));
+    imported = sanitizeData(JSON.parse(await file.text()));
     if (!imported) throw new Error('formato');
-    if (!confirm(`Se reemplazarán tus datos actuales por ${imported.tasks.length} tareas y ${imported.projects.length} proyectos. ¿Continuar?`)) return;
+  } catch {
+    alert('El archivo no es una copia de seguridad válida.');
+    return;
+  }
+
+  const choice = await askImportMode(imported);
+  if (choice === 'merge') {
+    const r = mergeData(imported);
+    saveData();
+    closeSidebar();
+    setView('all');
+    showInfo(`✅ Se agregaron ${r.tasks} tareas y ${r.projects} proyectos nuevos.` +
+      (r.skipped ? ` ${r.skipped} tareas ya estaban y no se repitieron.` : ''));
+  } else if (choice === 'replace') {
+    if (!confirm('¿Seguro? Se borrarán TODAS tus tareas actuales y se reemplazarán por las del archivo.')) return;
     data = imported;
     saveData();
     setView('today');
-  } catch {
-    alert('El archivo no es una copia de seguridad válida.');
   }
 });
+
+// Pregunta si combinar o reemplazar. Devuelve 'merge', 'replace' o '' (cancelar)
+function askImportMode(imported) {
+  const dialog = $('#import-dialog');
+  $('#import-summary').textContent =
+    `El archivo tiene ${imported.tasks.length} tareas y ${imported.projects.length} proyectos. ` +
+    `Ahora tienes ${data.tasks.length} tareas y ${data.projects.length} proyectos.`;
+  dialog.returnValue = '';
+  dialog.showModal();
+  return new Promise((resolve) => {
+    dialog.addEventListener('close', () => resolve(dialog.returnValue), { once: true });
+  });
+}
+
+// Suma los datos de una copia a los actuales, sin borrar nada.
+// - Un proyecto con el mismo nombre se une al que ya tienes (y lo mismo con sus depósitos).
+// - Una tarea que ya existe (mismo id, o mismo título y fecha en el mismo proyecto) no se repite.
+function mergeData(imported) {
+  const norm = (s) => s.trim().toLowerCase();
+  const projectMap = {};  // id del archivo → id actual
+  const bucketMap = {};
+  let newProjects = 0;
+
+  for (const p of imported.projects) {
+    let target = projectById(p.id) || data.projects.find((x) => norm(x.name) === norm(p.name));
+    if (!target) {
+      target = { ...p, buckets: [] };
+      data.projects.push(target);
+      newProjects++;
+    }
+    projectMap[p.id] = target.id;
+    for (const b of p.buckets) {
+      let tb = target.buckets.find((x) => x.id === b.id) || target.buckets.find((x) => norm(x.name) === norm(b.name));
+      if (!tb) { tb = { ...b }; target.buckets.push(tb); }
+      bucketMap[b.id] = tb.id;
+    }
+  }
+
+  const ids = new Set(data.tasks.map((t) => t.id));
+  const keyOf = (t) => `${t.projectId}|${norm(t.title)}|${t.date}`;
+  const keys = new Set(data.tasks.map(keyOf));
+  let added = 0, skipped = 0;
+
+  for (const t of imported.tasks) {
+    const task = { ...t, projectId: projectMap[t.projectId] || '', bucketId: bucketMap[t.bucketId] || '' };
+    task.bucketId = validBucketId(task.projectId, task.bucketId);
+    if (ids.has(task.id) || keys.has(keyOf(task))) { skipped++; continue; }
+    data.tasks.push(task);
+    ids.add(task.id);
+    keys.add(keyOf(task));
+    added++;
+  }
+  return { tasks: added, projects: newProjects, skipped };
+}
 
 
 /* =====================================================================

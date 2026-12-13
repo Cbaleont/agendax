@@ -69,6 +69,26 @@
     </main>
   </div>
 
+  <!-- VENTANA: importar copia de seguridad -->
+  <dialog id="import-dialog">
+    <form method="dialog" class="import-form">
+      <h2>Importar copia de seguridad</h2>
+      <p class="hint" id="import-summary"></p>
+      <button class="btn primary import-option" value="merge">
+        <strong>Combinar (recomendado)</strong>
+        <small>Suma las tareas del archivo a las que ya tienes. No se borra nada.</small>
+      </button>
+      <button class="btn import-option" value="replace">
+        <strong>Reemplazar</strong>
+        <small>Borra tus tareas actuales y deja solo las del archivo.</small>
+      </button>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button class="btn" value="">Cancelar</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- VENTANA: crear / editar tarea -->
   <dialog id="task-dialog">
     <form id="task-form">
