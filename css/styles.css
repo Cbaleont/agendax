@@ -455,6 +455,34 @@ dialog label.inline input { accent-color: var(--primary); }
 .toast-actions .icon-btn { margin-left: auto; }
 @keyframes toast-in { from { transform: translateY(12px); opacity: 0; } to { transform: none; opacity: 1; } }
 
+/* ===== Pasos (subtareas) ===== */
+.chip-btn { border: 0; cursor: pointer; font: inherit; font-size: 12px; }
+.chip-btn:hover { background: var(--border); color: var(--text); }
+.chip-btn.all-done { color: #059669; font-weight: 600; }
+
+.card-steps {
+  list-style: none; margin: 8px 0 0; padding: 6px 0 0;
+  border-top: 1px dashed var(--border);
+  display: flex; flex-direction: column; gap: 2px;
+  cursor: default;
+}
+.card-steps label {
+  display: flex; align-items: flex-start; gap: 8px;
+  font-size: 13px; padding: 3px 2px; border-radius: 6px; cursor: pointer;
+}
+.card-steps label:hover { background: var(--bg); }
+.card-steps input { margin: 2px 0 0; accent-color: var(--primary); flex-shrink: 0; }
+.card-steps li.done span { text-decoration: line-through; color: var(--muted); }
+
+.steps-editor { display: flex; flex-direction: column; gap: 6px; }
+.field-label { font-size: 13px; color: var(--muted); }
+.steps-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.steps-list li { display: flex; align-items: center; gap: 8px; }
+.steps-list input[type="checkbox"] { width: 18px; height: 18px; margin: 0; accent-color: var(--primary); flex-shrink: 0; }
+dialog .steps-list .step-text { flex: 1; min-width: 0; padding: 6px 9px; font-size: 14px; }
+dialog .steps-list .step-text.done { text-decoration: line-through; color: var(--muted); }
+dialog .step-new { font-size: 14px; border-style: dashed; }
+
 /* ===== Celular y pantallas pequeñas ===== */
 @media (max-width: 760px) {
   .sidebar {

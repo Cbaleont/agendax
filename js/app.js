@@ -11,7 +11,8 @@
                   reminder: minutos antes (o null), reminderSent, snoozeUntil,
                   repeat: null | { freq: day|week|month|year, interval, weekdays,
                                    monthMode: date|nth, day, nth, wd, until },
-                  spawnedId: la repetición que se creó al completarla }]
+                  spawnedId: la repetición que se creó al completarla,
+                  steps: [{ id, title, done }]  (pasos o subtareas, como en To Do) }]
 
    Los "depósitos" (buckets) son las columnas del tablero de cada proyecto,
    como en Microsoft Planner. "order" es la posición de la tarea en su columna.
@@ -46,6 +47,7 @@ let addingTaskInBucket = null;  // depósito donde está abierto el cuadro "Agre
 let renamingBucket = null;      // depósito al que le estás cambiando el nombre
 let addingBucket = false;       // cuadro "Agregar nuevo depósito" abierto
 let dragTaskId = null;          // tarea que estás arrastrando
+const expandedSteps = new Set(); // tareas con la lista de pasos abierta en su tarjeta
 
 // ---------- Referencias a elementos de la página ----------
 const $ = (sel) => document.querySelector(sel);
@@ -147,6 +149,7 @@ function sanitizeData(d) {
       bucketId: typeof t.bucketId === 'string' ? t.bucketId : '',
       repeat: sanitizeRepeat(t.repeat),
       spawnedId: typeof t.spawnedId === 'string' ? t.spawnedId : null,
+      steps: sanitizeSteps(t.steps),
     }));
   // Cada tarea debe estar en un depósito válido de su proyecto (si no, va al primero)
   for (const t of tasks) {
@@ -154,6 +157,16 @@ function sanitizeData(d) {
     t.bucketId = buckets.some((b) => b.id === t.bucketId) ? t.bucketId : (buckets[0]?.id || '');
   }
   return { projects, tasks };
+}
+
+// Revisa la lista de pasos de una tarea
+const MAX_STEPS = 50;
+function sanitizeSteps(steps) {
+  if (!Array.isArray(steps)) return [];
+  return steps
+    .filter((s) => s && typeof s.title === 'string' && s.title.trim())
+    .slice(0, MAX_STEPS)
+    .map((s) => ({ id: typeof s.id === 'string' ? s.id : uid(), title: s.title.trim().slice(0, 200), done: !!s.done }));
 }
 
 // Revisa la regla de repetición de una tarea (o devuelve null si no se repite)
@@ -378,7 +391,7 @@ function addTask(fields) {
     id: uid(), title: '', notes: '', projectId: data.projects[0]?.id || '', bucketId: '',
     date: '', time: '', priority: 3, done: false,
     createdAt: Date.now(), completedAt: null,
-    reminder: null, reminderSent: false, snoozeUntil: null, ...fields,
+    reminder: null, reminderSent: false, snoozeUntil: null, steps: [], ...fields,
   };
   task.bucketId = validBucketId(task.projectId, task.bucketId);
   // Como en Planner, la tarea nueva aparece arriba de su depósito
@@ -481,10 +494,25 @@ function spawnNextOccurrence(task) {
     id: uid(), date, done: false, completedAt: null, createdAt: Date.now(),
     reminderSent: false, snoozeUntil: null, spawnedId: null,
     repeat: { ...task.repeat, weekdays: task.repeat.weekdays ? [...task.repeat.weekdays] : undefined },
+    // Los pasos se copian sin marcar, para empezar de nuevo en la siguiente repetición
+    steps: (task.steps || []).map((s) => ({ id: uid(), title: s.title, done: false })),
   };
   if (!copy.repeat.weekdays) delete copy.repeat.weekdays;
   data.tasks.push(copy);
   return copy;
+}
+
+// Marca o desmarca un paso directamente desde la tarjeta
+function toggleStep(taskId, stepId) {
+  const task = data.tasks.find((t) => t.id === taskId);
+  const step = task?.steps?.find((s) => s.id === stepId);
+  if (!step) return;
+  step.done = !step.done;
+  saveData();
+  render();
+  if (step.done && !task.done && task.steps.every((s) => s.done)) {
+    showInfo('✅ Completaste todos los pasos. Toca el círculo de la tarea para terminarla.');
+  }
 }
 
 function deleteTask(id) {
@@ -597,9 +625,41 @@ function taskItem(task) {
         p && !currentView.startsWith('project:') ? h('span', { class: 'chip' }, dot(p.color),
           p.name + (p.buckets.length > 1 ? ' › ' + (bucketById(p.id, task.bucketId)?.name || '') : '')) : null,
         task.priority < 3 ? h('span', { class: 'chip' }, PRIORITY_LABEL[task.priority]) : null,
+        stepsChip(task),
         task.repeat && !task.done ? h('span', { class: 'chip', title: describeRepeat(task.repeat) },
           '🔁 ' + shortRepeat(task.repeat)) : null,
-        reminderChip(task))));
+        reminderChip(task)),
+      stepsChecklist(task)));
+}
+
+// Contador de pasos ("1 de 3"); al tocarlo se abre o cierra la lista en la tarjeta
+function stepsChip(task) {
+  const steps = task.steps || [];
+  if (!steps.length) return null;
+  const done = steps.filter((s) => s.done).length;
+  const open = expandedSteps.has(task.id);
+  return h('button', {
+    type: 'button',
+    class: 'chip chip-btn' + (done === steps.length ? ' all-done' : ''),
+    'aria-expanded': open ? 'true' : 'false',
+    title: open ? 'Ocultar pasos' : 'Ver pasos',
+    onclick: (e) => {
+      e.stopPropagation();
+      if (open) expandedSteps.delete(task.id); else expandedSteps.add(task.id);
+      render();
+    },
+  }, `☑ ${done} de ${steps.length} ${open ? '▴' : '▾'}`);
+}
+
+function stepsChecklist(task) {
+  if (!expandedSteps.has(task.id) || !task.steps?.length) return null;
+  return h('ul', { class: 'card-steps', onclick: (e) => e.stopPropagation() },
+    task.steps.map((s) => {
+      const box = h('input', { type: 'checkbox', 'aria-label': s.title });
+      box.checked = s.done;
+      box.addEventListener('change', () => toggleStep(task.id, s.id));
+      return h('li', { class: s.done ? 'done' : '' }, h('label', null, box, h('span', null, s.title)));
+    }));
 }
 
 function group(title, tasks, opts = {}) {
@@ -995,6 +1055,9 @@ function openTaskDialog(id, defaults = {}) {
   taskForm.elements.reminder.value = values.reminder == null ? '' : String(values.reminder);
   updateReminderHint();
   loadRepeatIntoForm(values.repeat || null, values.date);
+  dialogSteps = (values.steps || []).map((s) => ({ ...s }));
+  $('#step-new').value = '';
+  renderStepsEditor();
   $('#btn-delete-task').hidden = !task;
 
   taskDialog.showModal();
@@ -1015,6 +1078,8 @@ taskForm.addEventListener('submit', (e) => {
     reminder: f.reminder.value === '' ? null : Number(f.reminder.value),
   };
   if (!fields.title) return;
+  addStepFromInput();  // si dejaste un paso escrito sin presionar Enter, también se guarda
+  fields.steps = sanitizeSteps(dialogSteps);
   if (fields.reminder !== null && !fields.date) {
     alert('Para usar un recordatorio, elige primero una fecha.');
     f.date.focus();
@@ -1051,6 +1116,45 @@ taskForm.addEventListener('submit', (e) => {
   // La primera vez que se usa un recordatorio, pedimos permiso para notificar
   if (fields.reminder !== null) requestNotificationPermission();
   checkReminders();
+});
+
+// ---------- Pasos dentro de la ventana de tarea ----------
+// Se editan en una copia (dialogSteps) y solo se guardan al tocar "Guardar"
+let dialogSteps = [];
+
+function renderStepsEditor() {
+  const done = dialogSteps.filter((s) => s.done).length;
+  $('#steps-count').textContent = dialogSteps.length ? `${done} de ${dialogSteps.length}` : '';
+  $('#steps-list').replaceChildren(...dialogSteps.map((s, i) => {
+    const box = h('input', { type: 'checkbox', 'aria-label': 'Paso completado' });
+    box.checked = s.done;
+    box.addEventListener('change', () => { s.done = box.checked; renderStepsEditor(); });
+    const text = h('input', { class: 'step-text' + (s.done ? ' done' : ''), value: s.title, maxlength: 200, 'aria-label': 'Texto del paso' });
+    text.addEventListener('input', () => { s.title = text.value; });
+    text.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#step-new').focus(); } });
+    const del = h('button', {
+      type: 'button', class: 'icon-btn small', 'aria-label': 'Quitar paso', title: 'Quitar paso',
+      onclick: () => { dialogSteps.splice(i, 1); renderStepsEditor(); },
+    }, '✕');
+    return h('li', null, box, text, del);
+  }));
+  $('#step-new').hidden = dialogSteps.length >= MAX_STEPS;
+}
+
+function addStepFromInput() {
+  const input = $('#step-new');
+  const title = input.value.trim();
+  if (!title || dialogSteps.length >= MAX_STEPS) return false;
+  dialogSteps.push({ id: uid(), title: title.slice(0, 200), done: false });
+  input.value = '';
+  renderStepsEditor();
+  return true;
+}
+
+$('#step-new').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();          // Enter agrega el paso en vez de guardar la tarea
+  addStepFromInput();
 });
 
 // Texto de ayuda bajo el selector de recordatorio
