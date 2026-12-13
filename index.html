@@ -95,6 +95,39 @@
           <input type="time" name="time">
         </label>
       </div>
+      <label>Repetir
+        <select name="repeat">
+          <option value="">No se repite</option>
+          <option value="daily">Cada día</option>
+          <option value="weekdays">Días laborables (lunes a viernes)</option>
+          <option value="weekly">Cada semana</option>
+          <option value="biweekly">Cada 2 semanas</option>
+          <option value="monthly">Cada mes</option>
+          <option value="yearly">Cada año</option>
+          <option value="custom">Personalizado…</option>
+        </select>
+      </label>
+      <div class="repeat-custom" id="repeat-custom" hidden>
+        <div class="repeat-line">
+          <span>Cada</span>
+          <input type="number" name="repeatInterval" min="1" max="99" value="1" aria-label="Cada cuántos">
+          <select name="repeatFreq" aria-label="Unidad de tiempo">
+            <option value="day">día(s)</option>
+            <option value="week">semana(s)</option>
+            <option value="month">mes(es)</option>
+            <option value="year">año(s)</option>
+          </select>
+        </div>
+        <div class="weekday-picker" id="repeat-weekdays" role="group" aria-label="Días de la semana"></div>
+        <div class="month-mode" id="repeat-month-mode">
+          <label class="inline"><input type="radio" name="repeatMonthMode" value="date" checked> <span id="mm-date"></span></label>
+          <label class="inline"><input type="radio" name="repeatMonthMode" value="nth"> <span id="mm-nth"></span></label>
+        </div>
+      </div>
+      <label id="repeat-until-field" hidden>Termina el (opcional)
+        <input type="date" name="repeatUntil">
+      </label>
+      <small class="hint" id="repeat-hint"></small>
       <div class="row">
         <label>Prioridad
           <select name="priority">

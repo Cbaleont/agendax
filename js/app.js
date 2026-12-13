@@ -8,7 +8,10 @@
      projects: [{ id, name, color, buckets: [{ id, name }] }],
      tasks:    [{ id, title, notes, projectId, bucketId, order, date: "AAAA-MM-DD",
                   time: "HH:MM", priority: 1|2|3, done, createdAt, completedAt,
-                  reminder: minutos antes (o null), reminderSent, snoozeUntil }]
+                  reminder: minutos antes (o null), reminderSent, snoozeUntil,
+                  repeat: null | { freq: day|week|month|year, interval, weekdays,
+                                   monthMode: date|nth, day, nth, wd, until },
+                  spawnedId: la repetición que se creó al completarla }]
 
    Los "depósitos" (buckets) son las columnas del tablero de cada proyecto,
    como en Microsoft Planner. "order" es la posición de la tarea en su columna.
@@ -142,6 +145,8 @@ function sanitizeData(d) {
       snoozeUntil: Number(t.snoozeUntil) || null,
       order: Number.isFinite(t.order) ? t.order : 0,
       bucketId: typeof t.bucketId === 'string' ? t.bucketId : '',
+      repeat: sanitizeRepeat(t.repeat),
+      spawnedId: typeof t.spawnedId === 'string' ? t.spawnedId : null,
     }));
   // Cada tarea debe estar en un depósito válido de su proyecto (si no, va al primero)
   for (const t of tasks) {
@@ -149,6 +154,26 @@ function sanitizeData(d) {
     t.bucketId = buckets.some((b) => b.id === t.bucketId) ? t.bucketId : (buckets[0]?.id || '');
   }
   return { projects, tasks };
+}
+
+// Revisa la regla de repetición de una tarea (o devuelve null si no se repite)
+function sanitizeRepeat(r) {
+  if (!r || typeof r !== 'object' || !['day', 'week', 'month', 'year'].includes(r.freq)) return null;
+  const out = { freq: r.freq, interval: Math.min(99, Math.max(1, Math.round(Number(r.interval) || 1))) };
+  if (r.freq === 'week') {
+    const days = Array.isArray(r.weekdays) ? r.weekdays.filter((n) => Number.isInteger(n) && n >= 0 && n <= 6) : [];
+    out.weekdays = [...new Set(days)].sort();
+  }
+  if (r.freq === 'month') {
+    out.monthMode = r.monthMode === 'nth' ? 'nth' : 'date';
+    out.nth = [1, 2, 3, 4, -1].includes(r.nth) ? r.nth : 1;
+    out.wd = Number.isInteger(r.wd) && r.wd >= 0 && r.wd <= 6 ? r.wd : 1;
+  }
+  if (r.freq === 'month' || r.freq === 'year') {
+    out.day = Number.isInteger(r.day) && r.day >= 1 && r.day <= 31 ? r.day : null;
+  }
+  out.until = typeof r.until === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.until) ? r.until : '';
+  return out;
 }
 
 function safeColor(c) {
@@ -177,6 +202,127 @@ function friendlyDate(s) {
   if (s === addDays(t, 1)) return 'Mañana';
   if (s === addDays(t, -1)) return 'Ayer';
   return capitalize(fmtLong.format(parseDate(s)));
+}
+
+
+/* =====================================================================
+   2b. REPETICIONES: calcular la siguiente fecha de una serie
+   ===================================================================== */
+
+const DAY_NAMES = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0];            // la semana empieza en lunes
+const ORDINALS = { 1: 'primer', 2: 'segundo', 3: 'tercer', 4: 'cuarto', '-1': 'último' };
+const fmtShort = new Intl.DateTimeFormat('es', { day: 'numeric', month: 'short', year: 'numeric' });
+const daysInMonth = (y, m) => new Date(y, m + 1, 0).getDate();
+
+// ¿Qué número de "lunes/martes..." del mes es esta fecha? (5º se trata como "último")
+function nthOfMonth(d) {
+  const n = Math.ceil(d.getDate() / 7);
+  return n >= 5 ? -1 : n;
+}
+
+// Día del mes del "primer/segundo/.../último" día de la semana indicado
+function nthWeekdayOf(y, m, wd, nth) {
+  if (nth === -1) {
+    const last = daysInMonth(y, m);
+    return last - ((new Date(y, m, last).getDay() - wd + 7) % 7);
+  }
+  const offset = (wd - new Date(y, m, 1).getDay() + 7) % 7;
+  return 1 + offset + (nth - 1) * 7;
+}
+
+// Completa la regla con lo que se deduce de la fecha de inicio
+function finalizeRepeat(r, dateStr) {
+  if (!r) return null;
+  const d = parseDate(dateStr);
+  if (r.freq === 'week' && !r.weekdays.length) r.weekdays = [d.getDay()];
+  if (r.freq === 'month' || r.freq === 'year') r.day = d.getDate();
+  if (r.freq === 'month') { r.wd = d.getDay(); r.nth = nthOfMonth(d); }
+  return r;
+}
+
+// Siguiente fecha de la serie después de dateStr (o null si la serie ya terminó)
+function nextOccurrence(dateStr, r) {
+  const d = parseDate(dateStr);
+  const y = d.getFullYear(), m = d.getMonth();
+  let next = null;
+
+  if (r.freq === 'day') {
+    next = new Date(y, m, d.getDate() + r.interval);
+
+  } else if (r.freq === 'week') {
+    const days = r.weekdays.length ? r.weekdays : [d.getDay()];
+    const weekStart = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate() - ((x.getDay() + 6) % 7));
+    const start = weekStart(d);
+    for (let i = 1; i <= 7 * r.interval + 7; i++) {
+      const c = new Date(y, m, d.getDate() + i);
+      if (!days.includes(c.getDay())) continue;
+      const weeks = Math.round((weekStart(c) - start) / (7 * 864e5));
+      if (weeks % r.interval === 0) { next = c; break; }
+    }
+
+  } else if (r.freq === 'month') {
+    const total = m + r.interval;
+    const ny = y + Math.floor(total / 12), nm = total % 12;
+    const day = r.monthMode === 'nth'
+      ? nthWeekdayOf(ny, nm, r.wd, r.nth)
+      : Math.min(r.day || d.getDate(), daysInMonth(ny, nm));   // 31 → 30 o 28 si el mes es más corto
+    next = new Date(ny, nm, day);
+
+  } else if (r.freq === 'year') {
+    const ny = y + r.interval;
+    next = new Date(ny, m, Math.min(r.day || d.getDate(), daysInMonth(ny, m)));   // 29 feb → 28 feb
+  }
+
+  if (!next) return null;
+  const s = toDateStr(next);
+  return r.until && s > r.until ? null : s;
+}
+
+// Fechas futuras de una serie hasta "endStr" (para dibujarlas en la Agenda)
+function upcomingOccurrences(task, endStr, max = 60) {
+  const out = [];
+  let cur = task.date;
+  while (out.length < max) {
+    cur = nextOccurrence(cur, task.repeat);
+    if (!cur || cur > endStr) break;
+    out.push(cur);
+  }
+  return out;
+}
+
+function joinList(items) {
+  return items.length <= 1 ? items.join('') : items.slice(0, -1).join(', ') + ' y ' + items.at(-1);
+}
+
+const isWeekdaysOnly = (r) => r.freq === 'week' && r.interval === 1 &&
+  r.weekdays.length === 5 && [1, 2, 3, 4, 5].every((x) => r.weekdays.includes(x));
+
+// Texto completo: "Cada 2 semanas el lunes y jueves hasta el 30 jun 2027"
+function describeRepeat(r) {
+  const n = r.interval;
+  let s;
+  if (r.freq === 'day') {
+    s = n === 1 ? 'Cada día' : `Cada ${n} días`;
+  } else if (r.freq === 'week') {
+    const names = WEEK_ORDER.filter((x) => r.weekdays.includes(x)).map((x) => DAY_NAMES[x]);
+    s = isWeekdaysOnly(r) ? 'Días laborables (lunes a viernes)'
+      : (n === 1 ? 'Cada semana' : `Cada ${n} semanas`) + (names.length ? ' el ' + joinList(names) : '');
+  } else if (r.freq === 'month') {
+    const base = n === 1 ? 'Cada mes' : `Cada ${n} meses`;
+    s = r.monthMode === 'nth' ? `${base} el ${ORDINALS[r.nth]} ${DAY_NAMES[r.wd]}` : `${base} el día ${r.day}`;
+  } else {
+    s = n === 1 ? 'Cada año' : `Cada ${n} años`;
+  }
+  if (r.until) s += ` hasta el ${fmtShort.format(parseDate(r.until))}`;
+  return s;
+}
+
+// Texto corto para la etiqueta de la tarjeta: "Mensual", "Cada 2 semanas"...
+function shortRepeat(r) {
+  if (isWeekdaysOnly(r)) return 'Lun a vie';
+  const names = { day: ['Diaria', 'días'], week: ['Semanal', 'semanas'], month: ['Mensual', 'meses'], year: ['Anual', 'años'] };
+  return r.interval === 1 ? names[r.freq][0] : `Cada ${r.interval} ${names[r.freq][1]}`;
 }
 
 
@@ -311,7 +457,34 @@ function deleteBucket(projectId, bucketId) {
 function toggleTask(id) {
   const task = data.tasks.find((t) => t.id === id);
   if (!task) return;
-  updateTask(id, { done: !task.done, completedAt: task.done ? null : Date.now() });
+
+  if (!task.done) {
+    // Si se repite, al completarla se crea la siguiente de la serie
+    const next = task.repeat && task.date ? spawnNextOccurrence(task) : null;
+    updateTask(id, { done: true, completedAt: Date.now(), spawnedId: next?.id || null });
+    if (next) showInfo(`🔁 Siguiente repetición: ${friendlyDate(next.date)}${next.time ? ' a las ' + next.time : ''}`);
+    else if (task.repeat) showInfo('🏁 Esta era la última repetición de la serie.');
+  } else {
+    // Si la desmarcas, se quita la repetición que se había creado (si aún no la completaste)
+    const spawned = task.spawnedId && data.tasks.find((t) => t.id === task.spawnedId);
+    if (spawned && !spawned.done) data.tasks = data.tasks.filter((t) => t.id !== spawned.id);
+    updateTask(id, { done: false, completedAt: null, spawnedId: null });
+  }
+}
+
+// Crea la siguiente tarea de una serie, con la misma configuración y la nueva fecha
+function spawnNextOccurrence(task) {
+  const date = nextOccurrence(task.date, task.repeat);
+  if (!date) return null;
+  const copy = {
+    ...task,
+    id: uid(), date, done: false, completedAt: null, createdAt: Date.now(),
+    reminderSent: false, snoozeUntil: null, spawnedId: null,
+    repeat: { ...task.repeat, weekdays: task.repeat.weekdays ? [...task.repeat.weekdays] : undefined },
+  };
+  if (!copy.repeat.weekdays) delete copy.repeat.weekdays;
+  data.tasks.push(copy);
+  return copy;
 }
 
 function deleteTask(id) {
@@ -424,6 +597,8 @@ function taskItem(task) {
         p && !currentView.startsWith('project:') ? h('span', { class: 'chip' }, dot(p.color),
           p.name + (p.buckets.length > 1 ? ' › ' + (bucketById(p.id, task.bucketId)?.name || '') : '')) : null,
         task.priority < 3 ? h('span', { class: 'chip' }, PRIORITY_LABEL[task.priority]) : null,
+        task.repeat && !task.done ? h('span', { class: 'chip', title: describeRepeat(task.repeat) },
+          '🔁 ' + shortRepeat(task.repeat)) : null,
         reminderChip(task))));
 }
 
@@ -685,10 +860,21 @@ function renderAgenda() {
   const y = calMonth.getFullYear(), m = calMonth.getMonth();
   const t = todayStr();
 
+  // La semana empieza en lunes; el calendario muestra 6 semanas (42 días)
+  const offset = (new Date(y, m, 1).getDay() + 6) % 7;
+  const gridEnd = toDateStr(new Date(y, m, 1 - offset + 41));
+
   // Agrupar tareas por fecha
   const byDate = {};
   for (const task of data.tasks) {
     if (task.date) (byDate[task.date] ||= []).push(task);
+  }
+
+  // Repeticiones futuras (aún no creadas) de las tareas que se repiten
+  const ghostsByDate = {};
+  for (const task of pending()) {
+    if (!task.repeat || !task.date) continue;
+    for (const ds of upcomingOccurrences(task, gridEnd)) (ghostsByDate[ds] ||= []).push(task);
   }
 
   const header = h('div', { class: 'cal-header' },
@@ -700,25 +886,30 @@ function renderAgenda() {
   const grid = h('div', { class: 'cal-grid' },
     ['Lu', 'Ma', 'Mi', 'Ju', 'Vi', 'Sá', 'Do'].map((d) => h('div', { class: 'cal-weekday' }, d)));
 
-  // La semana empieza en lunes
-  const offset = (new Date(y, m, 1).getDay() + 6) % 7;
   for (let i = 0; i < 42; i++) {
     const date = new Date(y, m, 1 - offset + i);
     const ds = toDateStr(date);
-    const tasks = sortTasks(byDate[ds] || []);
+    const real = sortTasks(byDate[ds] || []);
+    const ghosts = sortTasks(ghostsByDate[ds] || []);
+    const tasks = [...real, ...ghosts];
     const cls = ['cal-day',
       date.getMonth() !== m && 'other',
       ds === t && 'today',
       ds === selectedDay && 'selected'].filter(Boolean).join(' ');
 
-    const items = tasks.slice(0, 3).map((task) => {
-      const el = h('div', { class: 'cal-item' + (task.done ? ' done' : '') },
-        (task.time ? task.time + ' ' : '') + task.title);
+    const items = tasks.slice(0, 3).map((task, idx) => {
+      const ghost = idx >= real.length;
+      const el = h('div', { class: 'cal-item' + (task.done ? ' done' : '') + (ghost ? ' ghost' : '') },
+        (ghost ? '🔁 ' : '') + (task.time ? task.time + ' ' : '') + task.title);
       el.style.borderLeftColor = projectById(task.projectId)?.color || '';
       return el;
     });
     const dots = h('div', { class: 'cal-dots' },
-      tasks.slice(0, 4).map((task) => dot(projectById(task.projectId)?.color || '#999')));
+      tasks.slice(0, 4).map((task, idx) => {
+        const d = dot(projectById(task.projectId)?.color || '#999');
+        if (idx >= real.length) d.classList.add('ghost');
+        return d;
+      }));
 
     grid.append(h('button', { class: cls, onclick: () => { selectedDay = ds; render(); } },
       h('span', { class: 'cal-num' }, date.getDate()),
@@ -728,12 +919,20 @@ function renderAgenda() {
   }
 
   const dayTasks = sortTasks(byDate[selectedDay] || []);
+  const dayGhosts = sortTasks(ghostsByDate[selectedDay] || []);
+  const ghostItem = (task) => h('li', { class: 'task ghost', title: 'Abrir la tarea actual de esta serie' },
+    h('span', { class: 'ghost-ico', 'aria-hidden': 'true' }, '🔁'),
+    h('div', { class: 'task-body', onclick: () => openTaskDialog(task.id) },
+      h('div', { class: 'task-title' }, task.title),
+      h('div', { class: 'task-meta' },
+        h('span', { class: 'chip' }, 'Se repetirá' + (task.time ? ' · ' + task.time : '')),
+        h('span', { class: 'chip' }, describeRepeat(task.repeat)))));
   const panel = h('div', { class: 'day-panel' },
     h('div', { class: 'day-panel-header' },
       h('h3', null, friendlyDate(selectedDay)),
       h('button', { class: 'btn small', onclick: () => openTaskDialog(null, { date: selectedDay }) }, '＋ Agregar')),
-    dayTasks.length
-      ? h('ul', { class: 'task-list' }, dayTasks.map(taskItem))
+    dayTasks.length || dayGhosts.length
+      ? h('ul', { class: 'task-list' }, dayTasks.map(taskItem), dayGhosts.map(ghostItem))
       : h('p', { class: 'chip' }, 'Sin tareas este día'));
 
   return [header, grid, panel];
@@ -795,6 +994,7 @@ function openTaskDialog(id, defaults = {}) {
     h('option', { value: v === null ? '' : String(v) }, label)));
   taskForm.elements.reminder.value = values.reminder == null ? '' : String(values.reminder);
   updateReminderHint();
+  loadRepeatIntoForm(values.repeat || null, values.date);
   $('#btn-delete-task').hidden = !task;
 
   taskDialog.showModal();
@@ -818,6 +1018,17 @@ taskForm.addEventListener('submit', (e) => {
   if (fields.reminder !== null && !fields.date) {
     alert('Para usar un recordatorio, elige primero una fecha.');
     f.date.focus();
+    return;
+  }
+  fields.repeat = readRepeatFromForm();
+  if (fields.repeat && !fields.date) {
+    alert('Para repetir una tarea, elige la fecha de la primera vez.');
+    f.date.focus();
+    return;
+  }
+  if (fields.repeat?.until && fields.repeat.until < fields.date) {
+    alert('La fecha en que termina la repetición debe ser posterior a la fecha de la tarea.');
+    f.repeatUntil.focus();
     return;
   }
 
@@ -864,8 +1075,116 @@ function fillBucketSelect(projectId, selected) {
 }
 taskForm.elements.projectId.addEventListener('change', (e) => fillBucketSelect(e.target.value, ''));
 
+/* ---------- Repetir: controles de la ventana ---------- */
+
+// Botones L M X J V S D para elegir los días de la semana
+$('#repeat-weekdays').append(...WEEK_ORDER.map((wd) => {
+  const btn = h('button', { type: 'button', class: 'wd-btn', 'data-wd': String(wd),
+    'aria-label': DAY_NAMES[wd], 'aria-pressed': 'false' }, DAY_NAMES[wd][0].toUpperCase());
+  if (wd === 3) btn.textContent = 'X';   // miércoles se abrevia X para no confundir con martes
+  btn.addEventListener('click', () => {
+    btn.setAttribute('aria-pressed', String(btn.getAttribute('aria-pressed') !== 'true'));
+    updateRepeatUI();
+  });
+  return btn;
+}));
+
+function setPressedWeekdays(days) {
+  document.querySelectorAll('.wd-btn').forEach((b) =>
+    b.setAttribute('aria-pressed', String(days.includes(Number(b.dataset.wd)))));
+}
+
+// Qué opción rápida corresponde a una regla guardada (o "custom")
+function presetOf(r, dateStr) {
+  if (!r) return '';
+  const dow = dateStr ? parseDate(dateStr).getDay() : null;
+  const onlyDow = r.freq === 'week' && r.weekdays.length === 1 && r.weekdays[0] === dow;
+  if (r.freq === 'day' && r.interval === 1) return 'daily';
+  if (isWeekdaysOnly(r)) return 'weekdays';
+  if (onlyDow && r.interval === 1) return 'weekly';
+  if (onlyDow && r.interval === 2) return 'biweekly';
+  if (r.freq === 'month' && r.interval === 1 && r.monthMode === 'date') return 'monthly';
+  if (r.freq === 'year' && r.interval === 1) return 'yearly';
+  return 'custom';
+}
+
+function loadRepeatIntoForm(r, dateStr) {
+  const f = taskForm.elements;
+  const dow = parseDate(dateStr || todayStr()).getDay();
+  f.repeat.value = presetOf(r, dateStr);
+  f.repeatInterval.value = r ? r.interval : 1;
+  f.repeatFreq.value = r ? r.freq : 'week';
+  f.repeatMonthMode.value = r?.monthMode || 'date';
+  f.repeatUntil.value = r?.until || '';
+  setPressedWeekdays(r?.freq === 'week' ? r.weekdays : [dow]);
+  updateRepeatUI();
+}
+
+function readRepeatFromForm() {
+  const f = taskForm.elements;
+  const preset = f.repeat.value;
+  if (!preset) return null;
+  const date = f.date.value || todayStr();
+  const dow = parseDate(date).getDay();
+  const presets = {
+    daily: { freq: 'day', interval: 1 },
+    weekdays: { freq: 'week', interval: 1, weekdays: [1, 2, 3, 4, 5] },
+    weekly: { freq: 'week', interval: 1, weekdays: [dow] },
+    biweekly: { freq: 'week', interval: 2, weekdays: [dow] },
+    monthly: { freq: 'month', interval: 1, monthMode: 'date' },
+    yearly: { freq: 'year', interval: 1 },
+  };
+  const r = presets[preset] || {
+    freq: f.repeatFreq.value,
+    interval: parseInt(f.repeatInterval.value, 10) || 1,
+    weekdays: [...document.querySelectorAll('.wd-btn[aria-pressed="true"]')].map((b) => Number(b.dataset.wd)),
+    monthMode: f.repeatMonthMode.value,
+  };
+  r.until = f.repeatUntil.value || '';
+  return finalizeRepeat(sanitizeRepeat(r), date);
+}
+
+// Muestra/oculta los controles según la opción elegida y explica qué pasará
+function updateRepeatUI() {
+  const f = taskForm.elements;
+  const preset = f.repeat.value;
+  const custom = preset === 'custom';
+  const freq = f.repeatFreq.value;
+  $('#repeat-custom').hidden = !custom;
+  $('#repeat-weekdays').hidden = !(custom && freq === 'week');
+  $('#repeat-month-mode').hidden = !(custom && freq === 'month');
+  $('#repeat-until-field').hidden = !preset;
+
+  const d = parseDate(f.date.value || todayStr());
+  $('#mm-date').textContent = `El día ${d.getDate()} de cada mes`;
+  $('#mm-nth').textContent = `El ${ORDINALS[nthOfMonth(d)]} ${DAY_NAMES[d.getDay()]} de cada mes`;
+
+  const hint = $('#repeat-hint');
+  if (!preset) { hint.textContent = ''; return; }
+  if (!f.date.value) { hint.textContent = 'Elige la fecha de la primera vez para que se repita.'; return; }
+  const r = readRepeatFromForm();
+  const next = nextOccurrence(f.date.value, r);
+  hint.textContent = '🔁 ' + describeRepeat(r) +
+    (next ? ` · la siguiente sería: ${friendlyDate(next)}` : ' · no habrá más repeticiones');
+}
+
+['repeat', 'repeatFreq', 'repeatInterval', 'repeatUntil', 'date'].forEach((name) =>
+  taskForm.elements[name].addEventListener('input', updateRepeatUI));
+taskForm.querySelectorAll('input[name="repeatMonthMode"]').forEach((el) =>
+  el.addEventListener('change', updateRepeatUI));
+// Al cambiar la fecha, las opciones semanales siguen al nuevo día de la semana
+taskForm.elements.date.addEventListener('change', () => {
+  if (taskForm.elements.repeat.value !== 'custom' && taskForm.elements.date.value) {
+    setPressedWeekdays([parseDate(taskForm.elements.date.value).getDay()]);
+  }
+});
+
 $('#btn-delete-task').addEventListener('click', () => {
-  if (editingTaskId && confirm('¿Eliminar esta tarea?')) {
+  const t = data.tasks.find((x) => x.id === editingTaskId);
+  const msg = t?.repeat && !t.done
+    ? '¿Eliminar esta tarea?\n\nSe repite, así que también se detendrá la serie (no se crearán más).'
+    : '¿Eliminar esta tarea?';
+  if (editingTaskId && confirm(msg)) {
     deleteTask(editingTaskId);
     taskDialog.close();
   }
@@ -1031,6 +1350,14 @@ function showToast(task, body) {
   toast.dataset.taskId = task.id;
   document.querySelector(`.toast[data-task-id="${task.id}"]`)?.remove();
   $('#toasts').append(toast);
+}
+
+// --- Aviso informativo corto que desaparece solo ---
+function showInfo(text) {
+  const toast = h('div', { class: 'toast info', role: 'status' },
+    h('div', { class: 'toast-text' }, h('span', null, text)));
+  $('#toasts').append(toast);
+  setTimeout(() => toast.remove(), 4500);
 }
 
 // --- Sonido corto (puede no sonar si aún no has tocado la página) ---

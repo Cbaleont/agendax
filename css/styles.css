@@ -285,6 +285,39 @@ dialog legend { font-size: 13px; color: var(--muted); margin-bottom: 6px; }
 .hint { font-size: 12px; color: var(--muted); min-height: 1em; margin-top: -6px; }
 .hint:empty { display: none; }
 
+/* ===== Repetir (ventana de tarea) ===== */
+dialog form { max-height: calc(100dvh - 32px); overflow-y: auto; }
+.repeat-custom {
+  display: flex; flex-direction: column; gap: 12px;
+  margin-top: -4px;
+  padding: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.repeat-line { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.repeat-line input { width: 72px; }
+.repeat-line select { flex: 1; }
+.weekday-picker { display: flex; flex-wrap: wrap; gap: 6px; }
+.wd-btn {
+  width: 36px; height: 36px; border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 13px; font-weight: 600;
+}
+.wd-btn[aria-pressed="true"] { background: var(--primary); border-color: var(--primary); color: #fff; }
+.month-mode { display: flex; flex-direction: column; gap: 8px; }
+dialog label.inline { flex-direction: row; align-items: center; gap: 8px; font-size: 14px; color: var(--text); }
+dialog label.inline input { accent-color: var(--primary); }
+
+/* ===== Repeticiones futuras en la Agenda ===== */
+.cal-item.ghost { background: transparent; border: 1px dashed var(--border); border-left: 3px dashed; color: var(--muted); }
+.dot.ghost { opacity: .45; }
+.task.ghost { background: transparent; border-style: dashed; }
+.task.ghost .task-title { color: var(--muted); }
+.ghost-ico { width: 22px; text-align: center; flex-shrink: 0; }
+.toast.info { border-left-color: #10b981; padding: 10px 14px; }
+
 /* ===== Proyecto: selector Tablero / Lista ===== */
 .content-actions { align-items: center; flex-wrap: wrap; }
 .view-switch {

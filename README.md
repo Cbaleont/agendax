@@ -41,6 +41,20 @@ el depósito "Tareas pendientes".
   moverlo a la izquierda/derecha o eliminarlo (sus tareas pasan a otro depósito).
 - El botón **Tablero / Lista** cambia la forma de ver el proyecto.
 
+## Tareas que se repiten
+
+En la ventana de la tarea, el campo **Repetir** ofrece: cada día, días
+laborables, cada semana, cada 2 semanas, cada mes, cada año, o
+**Personalizado** (cada N días/semanas/meses/años; días de la semana a
+elegir; "el día 15" o "el segundo lunes / último viernes de cada mes").
+Opcionalmente, una fecha en que termina la serie.
+
+- Al **completar** una tarea que se repite, se crea sola la siguiente, con
+  la misma hora, proyecto, depósito, prioridad y recordatorio.
+- Si la desmarcas, se quita la siguiente que se había creado.
+- Si el día no existe en ese mes (31 en febrero), se usa el último día.
+- La **Agenda** muestra con borde punteado las repeticiones futuras.
+
 ## Recordatorios
 
 Cada tarea con fecha puede tener un recordatorio (a la hora, 5/15/30 min,
