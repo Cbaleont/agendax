@@ -93,6 +93,14 @@ function saveData() {
 }
 
 // Datos de ejemplo para la primera vez que se abre la app
+const SAMPLE_TITLES = [
+  '👋 Bienvenido: toca el cuadro para completar esta tarea',
+  '👋 Bienvenido: toca el círculo para completar esta tarea',
+  'Toca el texto de una tarea para editarla',
+  'Revisar correo pendiente',
+  'Reunión de planificación',
+  'Crear mi primer proyecto con el botón ＋ del menú',
+];
 function sampleData() {
   const personal = { id: uid(), name: 'Personal', color: COLORS[0], buckets: [newBucket(DEFAULT_BUCKET_NAME)] };
   const trabajo = {

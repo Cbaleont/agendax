@@ -195,7 +195,12 @@ async function startSyncAfterLogin(username) {
   const cloud = new Map(res.items.filter((r) => !r.deleted)
     .map((r) => [r.kind + ':' + r.id, { kind: r.kind, id: r.id, data: r.data }]));
 
-  const localHasData = data.tasks.length > 0 || data.projects.length > 0;
+  // Las tareas de ejemplo de la primera vez no cuentan como "tareas de este dispositivo"
+  const SAMPLE_PROJECTS = ['Personal', 'Trabajo'];
+  const onlySamples = !data.groups.length && data.tasks.length <= 5 &&
+    data.projects.every((p) => SAMPLE_PROJECTS.includes(p.name)) &&
+    data.tasks.every((t) => SAMPLE_TITLES.includes(t.title));
+  const localHasData = !onlySamples && (data.tasks.length > 0 || data.projects.length > 0);
   let mode = 'upload';                       // nube vacía: se suben las tareas de aquí
   if (cloud.size && localHasData) mode = await askFirstSyncMode(cloud, res);
   else if (cloud.size) mode = 'cloud';
@@ -253,8 +258,10 @@ async function openLoginDialog(createAccount = false) {
   $('#login-title').textContent = creating ? 'Crear tu cuenta' : 'Entrar a AgendaX';
   $('#login-submit').textContent = creating ? 'Crear cuenta' : 'Entrar';
   $('#login-codigo-row').hidden = !(creating && registroMode === 'con-codigo' && !pendingInvite);
-  $('#login-switch').hidden = !canCreate;
-  $('#login-switch').textContent = creating ? '¿Ya tienes cuenta? Entrar' : '¿No tienes cuenta? Crear una';
+  // Sin invitación no se pueden crear cuentas: se ofrece pegar el enlace que llegó por WhatsApp
+  $('#login-switch').hidden = false;
+  $('#login-switch').textContent = !canCreate ? '¿Te invitaron? Pega aquí tu enlace'
+    : creating ? '¿Ya tienes cuenta? Entrar' : '¿No tienes cuenta? Crear una';
   form.elements.password.autocomplete = creating ? 'new-password' : 'current-password';
   $('#login-hint').textContent = creating
     ? 'Usuario: de 3 a 40 letras o números, sin espacios. Contraseña: mínimo 8 caracteres.'
@@ -268,7 +275,14 @@ async function openLoginDialog(createAccount = false) {
 }
 
 $('#login-switch').addEventListener('click', () => {
-  openLoginDialog($('#login-form').dataset.mode !== 'registro');
+  const canCreate = registroMode !== 'cerrado' || !!pendingInvite;
+  if (canCreate) { openLoginDialog($('#login-form').dataset.mode !== 'registro'); return; }
+  const link = prompt('Pega el enlace de invitación que te llegó (por WhatsApp u otro medio):');
+  const token = (link || '').match(/invitacion=([A-Za-z0-9_-]{20,64})/)?.[1];
+  if (!link) return;
+  if (!token) { $('#login-error').textContent = 'Ese no parece un enlace de invitación de AgendaX.'; return; }
+  $('#login-dialog').close();
+  checkInviteLink(token);
 });
 
 $('#login-form').addEventListener('submit', async (e) => {
@@ -477,17 +491,26 @@ const aTipo = (t) => (t.startsWith('el ') ? 'al ' + t.slice(3) : 'a ' + t);
 
 function forgetInvite() {
   pendingInvite = null;
-  sessionStorage.removeItem(INVITE_KEY);
+  localStorage.removeItem(INVITE_KEY);
 }
 
-async function checkInviteLink() {
+async function checkInviteLink(pasted = null) {
   const params = new URLSearchParams(location.search);
-  const fromUrl = params.get('invitacion');
+  const fromUrl = pasted || params.get('invitacion');
   if (fromUrl) {
-    sessionStorage.setItem(INVITE_KEY, fromUrl);
-    history.replaceState(null, '', location.pathname);   // el enlace no queda en la barra ni en el historial
+    // Se guarda en el dispositivo (no solo en esta pestaña): si la persona instala
+    // la app antes de crear su cuenta, la app instalada sigue teniendo la invitación
+    localStorage.setItem(INVITE_KEY, JSON.stringify({ token: fromUrl, at: Date.now() }));
+    if (!pasted) history.replaceState(null, '', location.pathname);   // el enlace no queda en la barra ni en el historial
   }
-  const token = fromUrl || sessionStorage.getItem(INVITE_KEY);
+  let token = fromUrl;
+  if (!token) {
+    try {
+      const saved = JSON.parse(localStorage.getItem(INVITE_KEY));
+      if (saved && Date.now() - saved.at < 7 * 864e5) token = saved.token;
+      else localStorage.removeItem(INVITE_KEY);
+    } catch { localStorage.removeItem(INVITE_KEY); }
+  }
   if (!token) return;
   let info;
   try {
@@ -510,7 +533,8 @@ async function checkInviteLink() {
   dlg.showModal();
   dlg.addEventListener('close', async () => {
     const choice = dlg.returnValue;
-    if (!choice) { forgetInvite(); return; }
+    // "Ahora no": si aún no tiene cuenta, la invitación se guarda para cuando toque "Entrar"
+    if (!choice) { if (logged) forgetInvite(); return; }
     if (choice === 'login') { openLoginDialog(false); return; }
     if (!logged) { openLoginDialog(true); return; }
     try {
