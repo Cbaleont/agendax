@@ -572,5 +572,3 @@ dialog .step-new { font-size: 14px; border-style: dashed; }
 .btn.whatsapp { background: #25d366; border-color: #25d366; color: #fff; font-weight: 600; }
 .btn.whatsapp:hover { background: #1ebe5a; }
 #share-dialog { width: min(480px, 94vw); }
-#invite-dialog .dialog-actions { flex-wrap: wrap; }
-#invite-dialog { width: min(440px, 94vw); }

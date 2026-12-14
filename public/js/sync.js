@@ -255,20 +255,22 @@ async function openLoginDialog(createAccount = false) {
   const canCreate = registroMode !== 'cerrado' || !!pendingInvite;
   const creating = createAccount && canCreate;
   form.dataset.mode = creating ? 'registro' : 'login';
+  const invited = creating && pendingInvite?.info;
   $('#login-title').textContent = creating ? 'Crear tu cuenta' : 'Entrar a AgendaX';
   $('#login-submit').textContent = creating ? 'Crear cuenta' : 'Entrar';
   $('#login-codigo-row').hidden = !(creating && registroMode === 'con-codigo' && !pendingInvite);
   // Sin invitación no se pueden crear cuentas: se ofrece pegar el enlace que llegó por WhatsApp
-  $('#login-switch').hidden = false;
+  $('#login-switch').hidden = !!invited;   // con invitación solo se crea el usuario, sin más opciones
   $('#login-switch').textContent = !canCreate ? '¿Te invitaron? Pega aquí tu enlace'
     : creating ? '¿Ya tienes cuenta? Entrar' : '¿No tienes cuenta? Crear una';
   form.elements.password.autocomplete = creating ? 'new-password' : 'current-password';
   $('#login-hint').textContent = creating
     ? 'Usuario: de 3 a 40 letras o números, sin espacios. Contraseña: mínimo 8 caracteres.'
     : 'Con tu usuario, tus tareas se sincronizan entre el PC y el celular.';
-  if (pendingInvite?.info) {
-    $('#login-hint').textContent = `Invitación de ${pendingInvite.info.de}: ${pendingInvite.info.tipo} «${pendingInvite.info.nombre}». ` +
-      $('#login-hint').textContent;
+  if (invited) {
+    $('#login-title').textContent = '👥 Crea tu usuario';
+    $('#login-hint').textContent = `${pendingInvite.info.de} te invitó ${aTipo(pendingInvite.info.tipo)} «${pendingInvite.info.nombre}». ` +
+      'Elige un usuario y una contraseña (mínimo 8 caracteres) y listo.';
   }
   dlg.showModal();
   form.elements.username.focus();
@@ -521,32 +523,21 @@ async function checkInviteLink(pasted = null) {
     return;
   }
   pendingInvite = { token, info };
-  $('#invite-text').textContent = `${info.de} te invitó ${aTipo(info.tipo)} «${info.nombre}».`;
-  const logged = !!syncState;
-  $('#invite-hint').textContent = logged
-    ? `Al aceptar, lo verás junto a tus tareas, como ${syncState.user}.`
-    : 'Crea tu usuario (o entra si ya tienes uno). Después instala la app desde el menú del navegador.';
-  $('#invite-login').hidden = logged;
-  $('#invite-go').textContent = logged ? 'Aceptar' : 'Crear mi cuenta';
-  const dlg = $('#invite-dialog');
-  dlg.returnValue = '';
-  dlg.showModal();
-  dlg.addEventListener('close', async () => {
-    const choice = dlg.returnValue;
-    // "Ahora no": si aún no tiene cuenta, la invitación se guarda para cuando toque "Entrar"
-    if (!choice) { if (logged) forgetInvite(); return; }
-    if (choice === 'login') { openLoginDialog(false); return; }
-    if (!logged) { openLoginDialog(true); return; }
+  if (syncState) {
+    // Ya tiene cuenta en este dispositivo: se acepta solo
     try {
       const r = await api('invitacion/aceptar', { token });
       await syncNow();
       showInfo(`✅ Ya tienes ${r.tipo} «${r.nombre}» que te compartió ${r.de}.`);
     } catch (err) {
-      alert(err.message);
+      showInfo('⚠️ ' + err.message);
     } finally {
       forgetInvite();
     }
-  }, { once: true });
+    return;
+  }
+  // Persona nueva: directo a crear su usuario
+  openLoginDialog(true);
 }
 
 /* ---------- Botón y estado en el menú ---------- */
@@ -578,7 +569,8 @@ function renderSyncButton() {
     : 'Toca para salir de tu cuenta.';
 }
 
-$('#btn-cuenta').addEventListener('click', () => (syncState ? logout() : openLoginDialog(false)));
+// Si llegó con una invitación, "Entrar" lleva directo a crear su usuario
+$('#btn-cuenta').addEventListener('click', () => (syncState ? logout() : openLoginDialog(!!pendingInvite)));
 
 /* ---------- Arranque ---------- */
 
