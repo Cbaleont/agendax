@@ -588,3 +588,28 @@ dialog .step-new { font-size: 14px; border-style: dashed; }
 .person-check input { width: auto; margin: 0; }
 #hide-dialog { width: min(420px, 94vw); }
 #hide-dialog .people-checks { flex-direction: column; margin: 10px 0 6px; }
+
+/* ===== Panel de cuentas ===== */
+.admin { display: flex; flex-direction: column; gap: 14px; }
+.stat-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.stat-tile { background: var(--surface, #fff); border: 1px solid var(--border, #e5e7eb); border-radius: 12px; padding: 12px 14px; }
+.stat-n { font-size: 28px; font-weight: 700; line-height: 1.1; }
+.stat-label { font-size: 13px; color: var(--muted); }
+.admin-card { background: var(--surface, #fff); border: 1px solid var(--border, #e5e7eb); border-radius: 12px; padding: 12px 14px; }
+.admin-card h3 { margin: 0 0 10px; font-size: 15px; }
+.week-bars { display: grid; grid-template-columns: repeat(12, 1fr); gap: 2px; height: 150px; align-items: end; border-bottom: 1px solid var(--border, #e5e7eb); padding-bottom: 0; }
+.week-col { display: flex; flex-direction: column; align-items: center; height: 100%; outline: none; }
+.week-value { font-size: 12px; color: var(--text, #111827); height: 16px; }
+.week-track { flex: 1; width: 100%; display: flex; align-items: flex-end; justify-content: center; }
+.week-bar { width: min(22px, 70%); background: var(--primary, #4f46e5); border-radius: 4px 4px 0 0; }
+.week-bar.zero { background: var(--border, #e5e7eb); border-radius: 0; }
+.week-col:hover .week-bar, .week-col:focus .week-bar { filter: brightness(1.15); }
+.week-x { font-size: 11px; color: var(--muted); height: 16px; white-space: nowrap; margin-top: 4px; position: relative; top: 20px; }
+.admin-card:has(.week-bars) { padding-bottom: 30px; }
+.table-wrap { overflow-x: auto; }
+.admin-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.admin-table th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px; padding: 6px 8px; border-bottom: 1px solid var(--border, #e5e7eb); white-space: nowrap; }
+.admin-table td { padding: 8px; border-bottom: 1px solid var(--border, #e5e7eb); vertical-align: top; }
+.admin-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.muted.small { font-size: 12px; }
+#profile-form label { display: flex; flex-direction: column; gap: 6px; }

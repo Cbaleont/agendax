@@ -44,6 +44,18 @@ después nadie más puede registrarse.
 - Contraseñas cifradas (bcrypt), sesión en cookie segura, máximo 10 intentos
   de entrar cada 15 minutos.
 
+## Cuentas: celular + nombre
+
+- Se entra con el **celular** (se puede escribir como en Ecuador: 0991234567) y
+  la contraseña. Los demás ven tu **nombre**.
+- Las cuentas creadas antes (con usuario de texto) siguen entrando con su
+  usuario; la app les pide una vez su celular y nombre.
+- Aún no se verifica el número por SMS/WhatsApp (queda para cuando se hagan los
+  avisos por WhatsApp).
+- **Panel de cuentas** (📊, solo la primera cuenta, la del administrador):
+  total, nuevas por semana, quién invitó a quién, último uso y cuántos
+  proyectos/tareas tiene cada cuenta. Nunca muestra el contenido de las tareas.
+
 ## Compartir
 
 - En un grupo o proyecto: **👥 Compartir**. En una tarea: ábrela → **👥 Compartir**.

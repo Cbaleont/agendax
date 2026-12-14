@@ -385,7 +385,7 @@ function itemMeta(kind, id) {
   return (typeof syncState !== 'undefined' && syncState?.meta?.[kind + ':' + id]) || null;
 }
 const isMine = (kind, id) => itemMeta(kind, id)?.mine !== false;
-const ownerOf = (kind, id) => itemMeta(kind, id)?.owner || 'otra persona';
+const ownerOf = (kind, id) => (itemMeta(kind, id)?.owner ? displayName(itemMeta(kind, id).owner) : 'otra persona');
 const isShared = (kind, id) => { const m = itemMeta(kind, id); return !!m && (m.mine === false || m.shared > 0); };
 const sharedMark = (kind, id) => isShared(kind, id)
   ? h('span', { class: 'shared-mark', title: isMine(kind, id) ? 'Lo compartiste con otras personas' : 'Compartido contigo por ' + ownerOf(kind, id) }, '👥')
@@ -393,6 +393,13 @@ const sharedMark = (kind, id) => isShared(kind, id)
 
 // Personas de cada proyecto (para mostrar nombres, asignar y ocultar). Se piden al servidor.
 const myName = () => (typeof syncState !== 'undefined' && syncState?.user) || '';
+// Nombre visible de una persona (los usuarios nuevos son su celular: se muestra su nombre)
+const displayName = (u) => (typeof syncState !== 'undefined' && syncState?.names?.[u]) || u;
+function learnNames(names) {
+  if (!names || typeof syncState === 'undefined' || !syncState) return;
+  syncState.names = { ...(syncState.names || {}), ...names };
+  saveSyncState();
+}
 const sameName = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 const hasName = (list, name) => Array.isArray(list) && list.some((x) => sameName(x, name));
 const projectPeople = {};          // id → { owner, people, mine, at }
@@ -405,6 +412,7 @@ function loadPeople(projectId, force = false) {
   const loading = api('compartir/personas', { kind: 'project', id: projectId })
     .then((r) => {
       const before = JSON.stringify(projectPeople[projectId]?.people);
+      learnNames(r.names);
       projectPeople[projectId] = { ...r, at: Date.now() };
       if (JSON.stringify(r.people) !== before) render();
       return projectPeople[projectId];
@@ -415,7 +423,7 @@ function loadPeople(projectId, force = false) {
 }
 // ¿Puedo decidir qué se oculta en este proyecto? (solo su dueño)
 const ownsProject = (p) => !!p && isMine('project', p.id);
-const nameList = (list) => list.map((n) => (sameName(n, myName()) ? 'tú' : n)).join(', ');
+const nameList = (list) => list.map((n) => (sameName(n, myName()) ? 'tú' : displayName(n))).join(', ');
 
 // El grupo de un proyecto, si está en este dispositivo ('' = sin grupo)
 const groupOf = (p) => (p.groupId && groupById(p.groupId) ? p.groupId : '');
@@ -742,6 +750,7 @@ function renderHeader() {
     case 'upcoming': title = 'Próximos 7 días'; subtitle = `${friendlyDate(t)} – ${friendlyDate(addDays(t, 7))}`; break;
     case 'agenda': title = 'Agenda'; subtitle = 'Toca un día para ver sus tareas'; break;
     case 'all': title = 'Todas las tareas'; subtitle = `${pending().length} pendientes`; break;
+    case 'admin': title = 'Panel de cuentas'; subtitle = 'Cómo crece AgendaX (solo lo ves tú)'; break;
     case 'mine': title = 'Asignadas a mí'; subtitle = `${assignedToMe().length} pendientes`; break;
     case 'done': title = 'Completadas'; subtitle = `${data.tasks.length - pending().length} tareas terminadas`; break;
     default: if (currentView.startsWith('group:')) {
@@ -835,6 +844,67 @@ function emptyState(icon, text) {
   return h('div', { class: 'empty' }, h('div', { class: 'big' }, icon), h('div', null, text));
 }
 
+/* ---------- Panel de cuentas (solo el administrador) ---------- */
+let adminData = null;          // { at, data } o { error }
+let adminLoading = false;
+const fmtDay = new Intl.DateTimeFormat('es', { day: 'numeric', month: 'short', year: 'numeric' });
+const fmtWeek = new Intl.DateTimeFormat('es', { day: 'numeric', month: 'short' });
+function ago(ms) {
+  if (!ms) return 'nunca';
+  const m = Math.round((Date.now() - ms) / 60000);
+  if (m < 60) return m <= 1 ? 'ahora' : `hace ${m} min`;
+  const hrs = Math.round(m / 60);
+  if (hrs < 24) return `hace ${hrs} h`;
+  const d = Math.round(hrs / 24);
+  return d === 1 ? 'ayer' : `hace ${d} días`;
+}
+function loadAdmin() {
+  if (adminLoading || typeof api !== 'function') return;
+  adminLoading = true;
+  api('admin/resumen')
+    .then((data) => { adminData = { at: Date.now(), data }; })
+    .catch((err) => { adminData = { at: Date.now(), error: err.message }; })
+    .finally(() => { adminLoading = false; if (currentView === 'admin') render(); });
+}
+function renderAdmin() {
+  if (!adminData || Date.now() - adminData.at > 60_000) loadAdmin();
+  if (!adminData) return h('div', { class: 'empty' }, 'Cargando…');
+  if (adminData.error) return emptyState('🔒', adminData.error);
+  const d = adminData.data;
+  const tile = (n, label) => h('div', { class: 'stat-tile' }, h('div', { class: 'stat-n' }, String(n)), h('div', { class: 'stat-label' }, label));
+  // Gráfico: cuentas nuevas por semana (una sola serie, barras finas)
+  const max = Math.max(1, ...d.weeks.map((w) => w.n));
+  const bars = h('div', { class: 'week-bars', role: 'img', 'aria-label': 'Cuentas nuevas por semana, últimas 12 semanas' },
+    d.weeks.map((w, i) => {
+      const label = `Semana al ${fmtWeek.format(new Date(w.end))}: ${w.n} ${w.n === 1 ? 'cuenta nueva' : 'cuentas nuevas'}`;
+      const bar = h('div', { class: 'week-bar' + (w.n ? '' : ' zero') });
+      bar.style.height = w.n ? `${Math.max(4, (w.n / max) * 100)}%` : '2px';
+      return h('div', { class: 'week-col', title: label, tabindex: '0', 'aria-label': label },
+        h('div', { class: 'week-value' }, i === d.weeks.length - 1 || w.n === max ? String(w.n) : ''),
+        h('div', { class: 'week-track' }, bar),
+        h('div', { class: 'week-x' }, i % 3 === 2 || i === d.weeks.length - 1 ? fmtWeek.format(new Date(w.end)) : ''));
+    }));
+  const rows = d.users.map((u) => h('tr', null,
+    h('td', null, h('strong', null, u.name), h('div', { class: 'muted small' }, u.phone ? '+' + u.phone : 'sin celular')),
+    h('td', null, fmtDay.format(new Date(u.createdAt))),
+    h('td', null, u.invitedBy || '—'),
+    h('td', null, ago(u.lastSeen)),
+    h('td', { class: 'num' }, String(u.projects)),
+    h('td', { class: 'num' }, String(u.tasks)),
+    h('td', { class: 'num' }, `${u.sharesOut} / ${u.sharesIn}`)));
+  return h('div', { class: 'admin' },
+    h('div', { class: 'stat-row' },
+      tile(d.total, 'cuentas en total'), tile(d.new7, 'nuevas esta semana'),
+      tile(d.new30, 'nuevas en 30 días'), tile(d.active7, 'usaron la app esta semana')),
+    h('section', { class: 'admin-card' }, h('h3', null, 'Cuentas nuevas por semana'), bars),
+    h('section', { class: 'admin-card' }, h('h3', null, 'Cuentas'),
+      h('div', { class: 'table-wrap' }, h('table', { class: 'admin-table' },
+        h('thead', null, h('tr', null, ...['Nombre', 'Se registró', 'Invitado por', 'Último uso', 'Proyectos', 'Tareas', 'Comparte / recibe']
+          .map((t) => h('th', null, t)))),
+        h('tbody', null, rows)))),
+    h('p', { class: 'hint' }, 'Solo se muestran datos de las cuentas, nunca el contenido de las tareas de nadie.'));
+}
+
 // "Compartido con": los nombres de las personas que ven el proyecto
 function peopleBar(p) {
   loadPeople(p.id);
@@ -844,7 +914,7 @@ function peopleBar(p) {
   return h('div', { class: 'people-bar' },
     h('span', { class: 'muted' }, '👥 Compartido con'),
     ...(info.people || []).map((n) => h('span', { class: 'person' + (sameName(n, info.owner) ? ' owner' : '') },
-      (sameName(n, info.owner) ? '👑 ' : '') + (sameName(n, myName()) ? n + ' (tú)' : n))));
+      (sameName(n, info.owner) ? '👑 ' : '') + displayName(n) + (sameName(n, myName()) ? ' (tú)' : ''))));
 }
 
 function renderContent() {
@@ -879,6 +949,9 @@ function renderContent() {
     if (sharedOrphan.length) nodes.push(group('Compartidas contigo', sharedOrphan));
     if (ownOrphan.length) nodes.push(group('Sin proyecto', ownOrphan));
     if (!nodes.length) nodes.push(emptyState('✨', 'No tienes tareas pendientes.'));
+
+  } else if (currentView === 'admin') {
+    nodes.push(renderAdmin());
 
   } else if (currentView === 'mine') {
     for (const p of projectsInMenuOrder()) {
@@ -1470,7 +1543,7 @@ function personChecks(container, names, selected, onChange) {
     const box = h('input', { type: 'checkbox' });
     box.checked = hasName(selected, n);
     box.addEventListener('change', () => onChange(n, box.checked));
-    return h('label', { class: 'person-check' }, box, h('span', null, sameName(n, myName()) ? n + ' (tú)' : n));
+    return h('label', { class: 'person-check' }, box, h('span', null, displayName(n) + (sameName(n, myName()) ? ' (tú)' : '')));
   }));
 }
 const toggleName = (list, n, on) => (on ? [...list.filter((x) => !sameName(x, n)), n] : list.filter((x) => !sameName(x, n)));

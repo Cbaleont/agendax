@@ -134,16 +134,31 @@ db.exec(`
 `);
 // "access_rev": cuando a alguien le comparten algo (o se lo quitan), su
 // dispositivo debe volver a pedir todo, no solo lo último que cambió.
-if (!db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'access_rev')) {
-  db.exec('ALTER TABLE users ADD COLUMN access_rev INTEGER NOT NULL DEFAULT 0');
+{
+  const userCols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
+  if (!userCols.includes('access_rev')) db.exec('ALTER TABLE users ADD COLUMN access_rev INTEGER NOT NULL DEFAULT 0');
+  // Celular (sirve para entrar y para compartir), nombre visible, quién invitó y último uso
+  if (!userCols.includes('phone')) db.exec('ALTER TABLE users ADD COLUMN phone TEXT');
+  if (!userCols.includes('display_name')) db.exec('ALTER TABLE users ADD COLUMN display_name TEXT');
+  if (!userCols.includes('invited_by')) db.exec('ALTER TABLE users ADD COLUMN invited_by INTEGER');
+  if (!userCols.includes('last_seen')) db.exec('ALTER TABLE users ADD COLUMN last_seen INTEGER');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_phone ON users (phone) WHERE phone IS NOT NULL');
 }
 
 const q = {
   userByName: db.prepare('SELECT id, username, pass_hash FROM users WHERE username = ?'),
   userCount: db.prepare('SELECT COUNT(*) AS n FROM users'),
-  addUser: db.prepare('INSERT INTO users (username, pass_hash, created_at) VALUES (?, ?, ?)'),
+  addUser: db.prepare('INSERT INTO users (username, pass_hash, created_at, phone, display_name, invited_by, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+  userByPhone: db.prepare('SELECT id, username, pass_hash FROM users WHERE phone = ?'),
+  setProfile: db.prepare('UPDATE users SET phone = ?, display_name = ? WHERE id = ?'),
+  touchUser: db.prepare('UPDATE users SET last_seen = ? WHERE id = ?'),
+  adminId: db.prepare('SELECT MIN(id) AS id FROM users'),
+  profile: db.prepare('SELECT id, username, phone, display_name FROM users WHERE id = ?'),
+  allOwners: db.prepare('SELECT kind, id, owner_id FROM items'),
+  allShares: db.prepare('SELECT kind, id, user_id FROM shares'),
+  displayNames: db.prepare('SELECT id, username, display_name FROM users'),
   addSession: db.prepare('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)'),
-  session: db.prepare(`SELECT u.id, u.username FROM sessions s JOIN users u ON u.id = s.user_id
+  session: db.prepare(`SELECT u.id, u.username, u.last_seen FROM sessions s JOIN users u ON u.id = s.user_id
                        WHERE s.token_hash = ? AND s.expires_at > ?`),
   delSession: db.prepare('DELETE FROM sessions WHERE token_hash = ?'),
   purgeSessions: db.prepare('DELETE FROM sessions WHERE expires_at <= ?'),
@@ -187,7 +202,7 @@ const q = {
   delShare: db.prepare('DELETE FROM shares WHERE kind = ? AND id = ? AND user_id = ?'),
   addInvite: db.prepare(`INSERT INTO invites (token_hash, created_by, kind, id, created_at, expires_at)
                          VALUES (?, ?, ?, ?, ?, ?)`),
-  invite: db.prepare(`SELECT i.*, u.username AS from_name FROM invites i JOIN users u ON u.id = i.created_by
+  invite: db.prepare(`SELECT i.*, coalesce(u.display_name, u.username) AS from_name FROM invites i JOIN users u ON u.id = i.created_by
                       WHERE i.token_hash = ?`),
   useInvite: db.prepare('UPDATE invites SET used_by = ?, used_at = ? WHERE token_hash = ? AND used_by IS NULL'),
   purgeInvites: db.prepare('DELETE FROM invites WHERE expires_at <= ?'),
@@ -218,6 +233,23 @@ function startSession(res, userId) {
 }
 
 // Nombre de usuario: letras, números, punto, guion y guion bajo (3 a 40)
+// Celular: se guarda con código de país y solo números (ej.: 593991234567).
+// Si se escribe como en Ecuador (0991234567), se le pone el 593 solo.
+function normalizePhone(raw) {
+  if (typeof raw !== 'string') return null;
+  let s = raw.trim().replace(/[\s().-]/g, '');
+  if (s.startsWith('+')) s = s.slice(1);
+  else if (s.startsWith('00')) s = s.slice(2);
+  else if (/^0\d{9}$/.test(s)) s = '593' + s.slice(1);      // 0991234567 → 593991234567
+  else if (/^9\d{8}$/.test(s)) s = '593' + s;                // 991234567
+  return /^\d{8,15}$/.test(s) ? s : null;
+}
+const validName = (n) => typeof n === 'string' && n.trim().length >= 2 && n.trim().length <= 60;
+const findUser = (text) => {
+  const t = typeof text === 'string' ? text.trim() : '';
+  const phone = normalizePhone(t);
+  return (phone && q.userByPhone.get(phone)) || (t && q.userByName.get(t)) || null;
+};
 const validUsername = (u) => typeof u === 'string' && /^[\p{L}\p{N}._-]{3,40}$/u.test(u.trim());
 const validPassword = (p) => typeof p === 'string' && p.length >= 8 && p.length <= 200;
 
@@ -260,6 +292,7 @@ app.use('/api', express.json({ limit: '5mb' }));
 app.use('/api', (req, _res, next) => {
   const token = readCookie(req, COOKIE);
   req.user = token ? q.session.get(sha256(token), Date.now()) : null;
+  if (req.user && Date.now() - (req.user.last_seen || 0) > 5 * 60_000) q.touchUser.run(Date.now(), req.user.id);
   next();
 });
 const needUser = (req, res, next) =>
@@ -282,27 +315,54 @@ app.get('/api/health', (_req, res) => res.json({ ok: true }));
 
 app.get('/api/me', (req, res) => {
   const registro = q.userCount.get().n === 0 ? 'abierto' : (REGISTRO_CODIGO ? 'con-codigo' : 'cerrado');
-  res.json({ user: req.user ? { username: req.user.username } : null, registro });
+  res.json({ user: req.user ? userInfo(req.user.id) : null, registro });
 });
 
+// Lo que la app necesita saber de quien entró
+function userInfo(userId) {
+  const u = q.profile.get(userId);
+  return {
+    username: u.username, name: u.display_name || u.username, phone: u.phone || '',
+    admin: q.adminId.get().id === u.id,
+    needsProfile: !u.phone || !u.display_name,
+  };
+}
+
+// Crear cuenta: celular + nombre + contraseña
 app.post('/api/registro', authLimit, async (req, res) => {
-  const { username, password, codigo } = req.body || {};
-  if (!validUsername(username)) return res.status(400).json({ error: 'El usuario debe tener de 3 a 40 letras o números (sin espacios).' });
+  const { phone: rawPhone, name, password, codigo, invitacion } = req.body || {};
+  const phone = normalizePhone(rawPhone);
+  if (!phone) return res.status(400).json({ error: 'Escribe tu número de celular (ej.: 0991234567).' });
+  if (!validName(name)) return res.status(400).json({ error: 'Escribe tu nombre (mínimo 2 letras).' });
   if (!validPassword(password)) return res.status(400).json({ error: 'La contraseña debe tener al menos 8 caracteres.' });
-  const { invitacion } = req.body || {};
   const first = q.userCount.get().n === 0;
   const invited = !first && invitacion && readInvite(invitacion);
   if (!first && invitacion && !invited) return res.status(403).json({ error: INVITE_GONE });
   if (!first && !invited && !(REGISTRO_CODIGO && sameText(codigo || '', REGISTRO_CODIGO))) {
     return res.status(403).json({ error: REGISTRO_CODIGO ? 'El código de invitación no es correcto.' : 'Para crear una cuenta necesitas un enlace de invitación.' });
   }
-  if (q.userByName.get(username.trim())) return res.status(409).json({ error: 'Ese usuario ya existe. Elige otro.' });
+  if (q.userByPhone.get(phone) || q.userByName.get(phone)) {
+    return res.status(409).json({ error: 'Ya existe una cuenta con ese celular. Toca "Entrar".' });
+  }
   const hash = await bcrypt.hash(password, 12);
-  const { lastInsertRowid } = q.addUser.run(username.trim(), hash, Date.now());
+  const now = Date.now();
+  const { lastInsertRowid } = q.addUser.run(phone, hash, now, phone, name.trim(), invited ? invited.inv.created_by : null, now);
   const userId = Number(lastInsertRowid);
   startSession(res, userId);
   const share = invited ? acceptInvite(invitacion, userId) : null;
-  res.status(201).json({ user: { username: username.trim() }, invitacion: share });
+  res.status(201).json({ user: userInfo(userId), invitacion: share });
+});
+
+// Completar o cambiar celular y nombre (las cuentas antiguas no los tenían)
+app.post('/api/perfil', needUser, (req, res) => {
+  const phone = normalizePhone(req.body?.phone);
+  const name = req.body?.name;
+  if (!phone) return res.status(400).json({ error: 'Escribe tu número de celular (ej.: 0991234567).' });
+  if (!validName(name)) return res.status(400).json({ error: 'Escribe tu nombre (mínimo 2 letras).' });
+  const other = q.userByPhone.get(phone);
+  if (other && other.id !== req.user.id) return res.status(409).json({ error: 'Ese celular ya está en otra cuenta.' });
+  q.setProfile.run(phone, name.trim(), req.user.id);
+  res.json({ user: userInfo(req.user.id) });
 });
 
 // Hash falso para que un usuario inexistente tarde lo mismo (no revela qué usuarios existen)
@@ -311,14 +371,15 @@ const FAKE_HASH = bcrypt.hashSync('no-existe-' + randomBytes(8).toString('hex'),
 app.post('/api/login', authLimit, async (req, res) => {
   const { username, password } = req.body || {};
   if (typeof username !== 'string' || typeof password !== 'string') {
-    return res.status(400).json({ error: 'Escribe tu usuario y contraseña.' });
+    return res.status(400).json({ error: 'Escribe tu celular y contraseña.' });
   }
-  const user = q.userByName.get(username.trim());
+  const user = findUser(username);
   const ok = await bcrypt.compare(password, user ? user.pass_hash : FAKE_HASH);
-  if (!user || !ok) return res.status(401).json({ error: 'Usuario o contraseña incorrectos.' });
+  if (!user || !ok) return res.status(401).json({ error: 'Celular o contraseña incorrectos.' });
   q.purgeSessions.run(Date.now());
   startSession(res, user.id);
-  res.json({ user: { username: user.username } });
+  q.touchUser.run(Date.now(), user.id);
+  res.json({ user: userInfo(user.id) });
 });
 
 app.post('/api/logout', (req, res) => {
@@ -388,6 +449,16 @@ function present(rows, userId, hiddenBuckets = new Map()) {
     owner: names.get(r.owner_id) || '',
     shared: counts.get(keyOf(r.kind, r.id)) || 0,
   }));
+}
+
+// Nombres visibles de las personas relacionadas contigo (dueños y miembros de lo que ves)
+function namesFor(userId, visible) {
+  const ids = new Set([userId]);
+  for (const r of q.allOwners.all()) if (visible.has(keyOf(r.kind, r.id))) ids.add(r.owner_id);
+  for (const r of q.allShares.all()) if (visible.has(keyOf(r.kind, r.id))) ids.add(r.user_id);
+  const names = {};
+  for (const u of q.displayNames.all()) if (ids.has(u.id)) names[u.username] = u.display_name || u.username;
+  return names;
 }
 
 // Reglas de "ocultar a":
@@ -497,7 +568,7 @@ app.post('/api/sync', needUser, (req, res) => {
     const rows = q.changedSince.all(full ? 0 : since).filter((r) => canSeeNow.has(keyOf(r.kind, r.id)));
     const { v: rev } = q.currentRev.get();
     db.exec('COMMIT');
-    res.json({ rev, full, items: [...present(rows, u, canSeeNow.hiddenBuckets), ...refused] });
+    res.json({ rev, full, items: [...present(rows, u, canSeeNow.hiddenBuckets), ...refused], names: namesFor(u, canSeeNow) });
   } catch (err) {
     db.exec('ROLLBACK');
     console.error('sync:', err);
@@ -522,7 +593,16 @@ function readTarget(req, res) {
 
 function membersOf(row) {
   const names = new Map(q.usernames.all().map((u) => [u.id, u.username]));
-  return { owner: names.get(row.owner_id) || '', members: q.members.all(row.kind, row.id).map((m) => m.username) };
+  const owner = names.get(row.owner_id) || '';
+  const members = q.members.all(row.kind, row.id).map((m) => m.username);
+  return { owner, members, names: displayNamesOf([owner, ...members]) };
+}
+// { usuario: "Nombre visible" } para una lista de usuarios
+function displayNamesOf(usernames) {
+  const want = new Set(usernames.filter(Boolean));
+  const out = {};
+  for (const u of q.displayNames.all()) if (want.has(u.username)) out[u.username] = u.display_name || u.username;
+  return out;
 }
 
 // Da acceso (o lo quita) y avisa a los dispositivos para que se pongan al día
@@ -559,7 +639,7 @@ app.post('/api/compartir/personas', needUser, (req, res) => {
   const groupRow = row.parent_id ? q.item.get('group', row.parent_id) : null;
   const groupOwner = groupRow ? q.userById.get(groupRow.owner_id)?.username : null;
   const people = [...new Set([owner, groupOwner, ...members, ...fromGroup].filter(Boolean))];
-  res.json({ owner, people, mine: row.owner_id === req.user.id });
+  res.json({ owner, people, names: displayNamesOf(people), mine: row.owner_id === req.user.id });
 });
 
 app.post('/api/compartir', needUser, authLimit2(), (req, res) => {
@@ -567,8 +647,8 @@ app.post('/api/compartir', needUser, authLimit2(), (req, res) => {
   if (!row) return;
   if (row.owner_id !== req.user.id) return res.status(403).json({ error: 'Solo el dueño puede compartirlo.' });
   const name = typeof req.body.username === 'string' ? req.body.username.trim() : '';
-  const target = name && q.userByName.get(name);
-  if (!target) return res.status(404).json({ error: `No existe el usuario «${name}». Si aún no usa AgendaX, invítalo por WhatsApp.` });
+  const target = findUser(name);
+  if (!target) return res.status(404).json({ error: `No hay nadie en AgendaX con el celular «${name}». Si aún no la usa, invítalo por WhatsApp.` });
   if (target.id === req.user.id) return res.status(400).json({ error: 'Ese usuario eres tú.' });
   changeShare(row, target.id, true);
   res.json(membersOf(row));
@@ -630,6 +710,43 @@ app.post('/api/invitacion/aceptar', needUser, (req, res) => {
   const r = acceptInvite(req.body?.token, req.user.id);
   if (r.error) return res.status(400).json(r);
   res.json(r);
+});
+
+// ---------- Panel de administrador (solo la primera cuenta: la del dueño de AgendaX) ----------
+// Solo números y datos de la cuenta: nunca el contenido de las tareas de nadie.
+const adminQ = {
+  users: db.prepare(`SELECT u.id, u.username, u.display_name, u.phone, u.created_at, u.last_seen,
+                            inv.display_name AS inv_name, inv.username AS inv_user
+                     FROM users u LEFT JOIN users inv ON inv.id = u.invited_by ORDER BY u.created_at DESC`),
+  counts: db.prepare(`SELECT owner_id, kind, COUNT(*) AS n FROM items WHERE deleted = 0 GROUP BY owner_id, kind`),
+  sharedOut: db.prepare(`SELECT i.owner_id, COUNT(*) AS n FROM shares s JOIN items i ON i.kind = s.kind AND i.id = s.id
+                         GROUP BY i.owner_id`),
+  sharedIn: db.prepare('SELECT user_id, COUNT(*) AS n FROM shares GROUP BY user_id'),
+};
+app.get('/api/admin/resumen', needUser, (req, res) => {
+  if (q.adminId.get().id !== req.user.id) return res.status(403).json({ error: 'Solo para el administrador.' });
+  const counts = {};
+  for (const r of adminQ.counts.all()) (counts[r.owner_id] ||= {})[r.kind] = r.n;
+  const out = new Map(adminQ.sharedOut.all().map((r) => [r.owner_id, r.n]));
+  const inn = new Map(adminQ.sharedIn.all().map((r) => [r.user_id, r.n]));
+  const users = adminQ.users.all().map((u) => ({
+    name: u.display_name || u.username, phone: u.phone || '', createdAt: u.created_at, lastSeen: u.last_seen,
+    invitedBy: u.inv_name || u.inv_user || '',
+    groups: counts[u.id]?.group || 0, projects: counts[u.id]?.project || 0, tasks: counts[u.id]?.task || 0,
+    sharesOut: out.get(u.id) || 0, sharesIn: inn.get(u.id) || 0,
+  }));
+  const now = Date.now();
+  const since = (days) => users.filter((u) => u.createdAt > now - days * 864e5).length;
+  const active = (days) => users.filter((u) => (u.lastSeen || 0) > now - days * 864e5).length;
+  // Cuentas nuevas por semana (últimas 12 semanas, la última es la actual)
+  const weeks = Array.from({ length: 12 }, (_, i) => {
+    const end = now - (11 - i) * 7 * 864e5, start = end - 7 * 864e5;
+    return { end, n: users.filter((u) => u.createdAt > start && u.createdAt <= end).length };
+  });
+  res.json({
+    total: users.length, new7: since(7), new30: since(30), active7: active(7),
+    weeks, users,
+  });
 });
 
 app.use('/api', (_req, res) => res.status(404).json({ error: 'No existe' }));

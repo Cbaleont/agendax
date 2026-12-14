@@ -162,6 +162,10 @@ async function syncNow() {
       }
     }
     syncState.rev = res.rev;
+    if (res.names && JSON.stringify(res.names) !== JSON.stringify(syncState.names)) {
+      syncState.names = res.names;
+      changedHere = true;
+    }
     saveSyncState();
 
     if (changedHere) {
@@ -189,7 +193,8 @@ async function syncNow() {
 
 /* ---------- Entrar por primera vez en este dispositivo ---------- */
 
-async function startSyncAfterLogin(username) {
+async function startSyncAfterLogin(user) {
+  const username = user.username;
   // Primero, ver qué hay en la nube
   const res = await api('sync', { since: 0, changes: [] });
   const cloud = new Map(res.items.filter((r) => !r.deleted)
@@ -220,7 +225,7 @@ async function startSyncAfterLogin(username) {
     data = fromItems(cloud);
     mergeData(local);                        // suma lo de aquí sin repetir
   }
-  syncState = { user: username, rev: res.rev, snap, meta };
+  syncState = { user: username, name: user.name, admin: !!user.admin, rev: res.rev, snap, meta, names: res.names || {} };
   saveSyncState();
   localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
   render();
@@ -259,21 +264,24 @@ async function openLoginDialog(createAccount = false) {
   $('#login-title').textContent = creating ? 'Crear tu cuenta' : 'Entrar a AgendaX';
   $('#login-submit').textContent = creating ? 'Crear cuenta' : 'Entrar';
   $('#login-codigo-row').hidden = !(creating && registroMode === 'con-codigo' && !pendingInvite);
+  $('#login-name-row').hidden = !creating;
+  form.elements.displayName.required = creating;
+  $('#login-user-label').textContent = creating ? 'Tu celular' : 'Celular';
   // Sin invitación no se pueden crear cuentas: se ofrece pegar el enlace que llegó por WhatsApp
   $('#login-switch').hidden = !!invited;   // con invitación solo se crea el usuario, sin más opciones
   $('#login-switch').textContent = !canCreate ? '¿Te invitaron? Pega aquí tu enlace'
     : creating ? '¿Ya tienes cuenta? Entrar' : '¿No tienes cuenta? Crear una';
   form.elements.password.autocomplete = creating ? 'new-password' : 'current-password';
   $('#login-hint').textContent = creating
-    ? 'Usuario: de 3 a 40 letras o números, sin espacios. Contraseña: mínimo 8 caracteres.'
-    : 'Con tu usuario, tus tareas se sincronizan entre el PC y el celular.';
+    ? 'Entrarás con tu celular. Los demás verán tu nombre cuando compartan contigo. Contraseña: mínimo 8 caracteres.'
+    : 'Entra con tu celular y tu contraseña. Tus tareas se sincronizan entre el PC y el celular.';
   if (invited) {
-    $('#login-title').textContent = '👥 Crea tu usuario';
+    $('#login-title').textContent = '👥 Crea tu cuenta';
     $('#login-hint').textContent = `${pendingInvite.info.de} te invitó ${aTipo(pendingInvite.info.tipo)} «${pendingInvite.info.nombre}». ` +
-      'Elige un usuario y una contraseña (mínimo 8 caracteres) y listo.';
+      'Escribe tu nombre, tu celular y una contraseña (mínimo 8 caracteres), y listo.';
   }
   dlg.showModal();
-  form.elements.username.focus();
+  (creating ? form.elements.displayName : form.elements.username).focus();
 }
 
 $('#login-switch').addEventListener('click', () => {
@@ -291,10 +299,9 @@ $('#login-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const form = e.target;
   const creating = form.dataset.mode === 'registro';
-  const body = {
-    username: form.elements.username.value.trim(),
-    password: form.elements.password.value,
-  };
+  const body = creating
+    ? { phone: form.elements.username.value.trim(), name: form.elements.displayName.value.trim(), password: form.elements.password.value }
+    : { username: form.elements.username.value.trim(), password: form.elements.password.value };
   if (creating) body.codigo = form.elements.codigo.value.trim();
   if (creating && pendingInvite) body.invitacion = pendingInvite.token;
   const btn = $('#login-submit');
@@ -312,12 +319,13 @@ $('#login-form').addEventListener('submit', async (e) => {
       });
     }
     if (pendingInvite) forgetInvite();
-    const ok = await startSyncAfterLogin(res.user.username);
+    const ok = await startSyncAfterLogin(res.user);
     if (ok) {
       closeSidebar();
       showInfo(joined
-        ? `✅ Listo, ${res.user.username}: ya tienes ${joined.tipo} «${joined.nombre}» que te compartió ${joined.de}.`
-        : `✅ Entraste como ${res.user.username}. Tus tareas se sincronizan solas.`);
+        ? `✅ Listo, ${res.user.name}: ya tienes ${joined.tipo} «${joined.nombre}» que te compartió ${joined.de}.`
+        : `✅ Entraste como ${res.user.name}. Tus tareas se sincronizan solas.`);
+      if (res.user.needsProfile) openProfileDialog();
     }
   } catch (err) {
     $('#login-error').textContent = err instanceof TypeError
@@ -397,15 +405,16 @@ async function loadMembers() {
 }
 
 function renderMembers(info) {
+  learnNames(info.names);
   const me = syncState?.user || '';
   const same = (a, b) => a.toLowerCase() === b.toLowerCase();
-  const rows = [h('li', null, h('span', { class: 'member-name' }, '👑 ' + info.owner + (same(info.owner, me) ? ' (tú)' : '')),
+  const rows = [h('li', null, h('span', { class: 'member-name' }, '👑 ' + displayName(info.owner) + (same(info.owner, me) ? ' (tú)' : '')),
     h('span', { class: 'muted' }, 'dueño'))];
   for (const name of info.members) {
     const self = same(name, me);
     const canRemove = info.mine || self;
     rows.push(h('li', null,
-      h('span', { class: 'member-name' }, '👤 ' + name + (self ? ' (tú)' : '')),
+      h('span', { class: 'member-name' }, '👤 ' + displayName(name) + (self ? ' (tú)' : '')),
       canRemove ? h('button', {
         type: 'button', class: 'link-btn danger-link',
         onclick: () => removeMember(name, self),
@@ -419,7 +428,7 @@ async function removeMember(name, self) {
   const { kind, id } = shareTarget;
   const msg = self
     ? `¿Salir? Dejarás de ver ${SHARE_WHAT[kind][0] === 'tarea' ? 'esta tarea' : 'este ' + SHARE_WHAT[kind][0]} en tus dispositivos.`
-    : `¿Quitar a ${name}? Dejará de verlo en sus dispositivos.`;
+    : `¿Quitar a ${displayName(name)}? Dejará de verlo en sus dispositivos.`;
   if (!confirm(msg)) return;
   try {
     renderMembers({ ...(await api('compartir/quitar', { kind, id, username: name })), mine: !self });
@@ -440,7 +449,7 @@ $('#share-form').addEventListener('submit', async (e) => {
     renderMembers({ ...(await api('compartir', { ...shareTarget, username })), mine: true });
     input.value = '';
     syncNow();
-    showInfo(`✅ Compartido con ${username}.`);
+    showInfo('✅ Compartido.');
   } catch (err) {
     $('#share-error').textContent = err instanceof TypeError ? 'Necesitas internet para compartir.' : err.message;
   }
@@ -462,7 +471,7 @@ async function prepareInvite() {
 function inviteMessage() {
   const url = `${location.origin}/?invitacion=${shareInviteToken}`;
   return `Hola 👋 Te invito ${aTipo(shareInviteInfo.tipo)} «${shareInviteInfo.nombre}» en AgendaX, mi agenda de tareas.\n\n` +
-    `Abre este enlace, crea tu usuario e instala la app (sirve una sola vez y vence en ${shareInviteInfo.dias} días):\n${url}`;
+    `Abre este enlace, crea tu cuenta con tu celular e instala la app (sirve una sola vez y vence en ${shareInviteInfo.dias} días):\n${url}`;
 }
 
 $('#share-whatsapp').addEventListener('click', () => {
@@ -540,6 +549,32 @@ async function checkInviteLink(pasted = null) {
   openLoginDialog(true);
 }
 
+/* ---------- Celular y nombre (para cuentas creadas antes) ---------- */
+
+function openProfileDialog(user = {}) {
+  const form = $('#profile-form');
+  form.elements.name.value = user.name && user.name !== user.username ? user.name : '';
+  form.elements.phone.value = user.phone || '';
+  $('#profile-error').textContent = '';
+  if (!$('#profile-dialog').open) $('#profile-dialog').showModal();
+}
+
+$('#profile-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target.elements;
+  try {
+    const r = await api('perfil', { name: f.name.value.trim(), phone: f.phone.value.trim() });
+    syncState.name = r.user.name;
+    saveSyncState();
+    $('#profile-dialog').close();
+    renderSyncButton();
+    showInfo(`✅ Listo, ${r.user.name}. Desde ahora entras con tu celular.`);
+    syncNow();
+  } catch (err) {
+    $('#profile-error').textContent = err instanceof TypeError ? 'Necesitas internet para guardar.' : err.message;
+  }
+});
+
 /* ---------- Botón y estado en el menú ---------- */
 
 function setSyncStatus(s) {
@@ -563,7 +598,8 @@ function renderSyncButton() {
     error: '⚠️ No se pudo sincronizar',
     off: '☁️ Sincronización',
   }[syncStatus] || '☁️';
-  btn.textContent = `${label} · ${syncState.user}`;
+  btn.textContent = `${label} · ${syncState.name || syncState.user}`;
+  $('#nav-admin').hidden = !syncState.admin;
   btn.title = lastSyncAt
     ? `Última sincronización: ${new Date(lastSyncAt).toLocaleTimeString('es')}. Toca para salir de tu cuenta.`
     : 'Toca para salir de tu cuenta.';
@@ -582,6 +618,12 @@ async function initSync() {
     if (syncState && !me.user) {
       syncState = null;               // la sesión ya no es válida en el servidor
       saveSyncState();
+    }
+    if (syncState && me.user) {
+      syncState.name = me.user.name;
+      syncState.admin = !!me.user.admin;
+      saveSyncState();
+      if (me.user.needsProfile) openProfileDialog(me.user);
     }
   } catch (err) {
     // Sin servidor (por ejemplo GitHub Pages) o sin internet
