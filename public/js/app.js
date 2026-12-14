@@ -137,7 +137,9 @@ function sanitizeData(d) {
         .map((b) => ({ id: b.id, name: b.name.slice(0, 60) }));
       // Todo proyecto necesita al menos un depósito (los proyectos antiguos no tenían)
       if (!buckets.length) buckets.push(newBucket(DEFAULT_BUCKET_NAME));
-      const groupId = groupIds.has(p.groupId) ? p.groupId : '';
+      // Si el grupo no está aquí (por ejemplo, es de otra persona), se guarda igual:
+      // la app lo muestra "Sin grupo" pero no cambia el dato del dueño
+      const groupId = typeof p.groupId === 'string' ? p.groupId : '';
       return { id: p.id, name: p.name.slice(0, 60), color: safeColor(p.color), groupId, buckets };
     });
   const bucketsByProject = Object.fromEntries(projects.map((p) => [p.id, p.buckets]));
@@ -165,7 +167,8 @@ function sanitizeData(d) {
     }));
   // Cada tarea debe estar en un depósito válido de su proyecto (si no, va al primero)
   for (const t of tasks) {
-    const buckets = bucketsByProject[t.projectId] || [];
+    const buckets = bucketsByProject[t.projectId];
+    if (!buckets) continue;   // proyecto que no está aquí (compartido): no se toca
     t.bucketId = buckets.some((b) => b.id === t.bucketId) ? t.bucketId : (buckets[0]?.id || '');
   }
   return { groups, projects, tasks };
@@ -357,7 +360,20 @@ function shortRepeat(r) {
 
 const projectById = (id) => data.projects.find((p) => p.id === id);
 const groupById = (id) => data.groups.find((g) => g.id === id);
-const projectsOfGroup = (groupId) => data.projects.filter((p) => (p.groupId || '') === groupId);
+// Compartidos: quién es el dueño de cada pieza (lo trae js/sync.js del servidor)
+function itemMeta(kind, id) {
+  return (typeof syncState !== 'undefined' && syncState?.meta?.[kind + ':' + id]) || null;
+}
+const isMine = (kind, id) => itemMeta(kind, id)?.mine !== false;
+const ownerOf = (kind, id) => itemMeta(kind, id)?.owner || 'otra persona';
+const isShared = (kind, id) => { const m = itemMeta(kind, id); return !!m && (m.mine === false || m.shared > 0); };
+const sharedMark = (kind, id) => isShared(kind, id)
+  ? h('span', { class: 'shared-mark', title: isMine(kind, id) ? 'Lo compartiste con otras personas' : 'Compartido contigo por ' + ownerOf(kind, id) }, '👥')
+  : null;
+
+// El grupo de un proyecto, si está en este dispositivo ('' = sin grupo)
+const groupOf = (p) => (p.groupId && groupById(p.groupId) ? p.groupId : '');
+const projectsOfGroup = (groupId) => data.projects.filter((p) => groupOf(p) === groupId);
 // Proyectos en el orden del menú: primero los de cada grupo, al final los que no tienen grupo
 const projectsInMenuOrder = () => [...data.groups.flatMap((g) => projectsOfGroup(g.id)), ...projectsOfGroup('')];
 const pending = () => data.tasks.filter((t) => !t.done);
@@ -366,6 +382,7 @@ const bucketById = (projectId, bucketId) => bucketsOf(projectId).find((b) => b.i
 
 // Devuelve el depósito si existe en el proyecto; si no, el primero del proyecto
 function validBucketId(projectId, bucketId) {
+  if (projectId && !projectById(projectId)) return bucketId;   // proyecto de otra persona: no se toca
   const buckets = bucketsOf(projectId);
   return buckets.some((b) => b.id === bucketId) ? bucketId : (buckets[0]?.id || '');
 }
@@ -626,6 +643,7 @@ function renderSidebar() {
     const btn = h('button', { class: (currentView === 'project:' + p.id ? 'active' : '') + (nested ? ' nested' : '') },
       h('span', { class: 'ico' }, folderIcon(p.color)),
       h('span', { class: 'label' }, p.name),
+      sharedMark('project', p.id),
       h('span', { class: 'count' }, n || ''));
     btn.addEventListener('click', () => setView('project:' + p.id));
     return btn;
@@ -644,6 +662,7 @@ function renderSidebar() {
     const head = h('button', { class: 'group-name' + (currentView === 'group:' + g.id ? ' active' : '') },
       h('span', { class: 'ico' }, uiIcon('grupo')),
       h('span', { class: 'label' }, g.name),
+      sharedMark('group', g.id),
       h('span', { class: 'count' }, n || ''));
     head.addEventListener('click', () => setView('group:' + g.id));
     return h('div', { class: 'group-block' },
@@ -709,6 +728,8 @@ function taskItem(task) {
         p && !currentView.startsWith('project:') ? h('span', { class: 'chip' }, folderIcon(p.color),
           p.name + (p.buckets.length > 1 ? ' › ' + (bucketById(p.id, task.bucketId)?.name || '') : '')) : null,
         task.priority < 3 ? h('span', { class: 'chip' }, PRIORITY_LABEL[task.priority]) : null,
+        isMine('task', task.id) ? null : h('span', { class: 'chip shared-chip', title: 'Creada por ' + ownerOf('task', task.id) }, '👤 ' + ownerOf('task', task.id)),
+        isMine('task', task.id) && itemMeta('task', task.id)?.shared ? h('span', { class: 'chip shared-chip' }, '👥 Compartida') : null,
         stepsChip(task),
         task.repeat && !task.done ? h('span', { class: 'chip', title: describeRepeat(task.repeat) },
           '🔁 ' + shortRepeat(task.repeat)) : null,
@@ -785,7 +806,10 @@ function renderContent() {
       if (tasks.length) nodes.push(group((g ? g.name + ' › ' : '') + p.name, tasks, { color: p.color }));
     }
     const orphan = sortTasks(pending().filter((x) => !projectById(x.projectId)));
-    if (orphan.length) nodes.push(group('Sin proyecto', orphan));
+    const sharedOrphan = orphan.filter((x) => !isMine('task', x.id));
+    const ownOrphan = orphan.filter((x) => isMine('task', x.id));
+    if (sharedOrphan.length) nodes.push(group('Compartidas contigo', sharedOrphan));
+    if (ownOrphan.length) nodes.push(group('Sin proyecto', ownOrphan));
     if (!nodes.length) nodes.push(emptyState('✨', 'No tienes tareas pendientes.'));
 
   } else if (currentView === 'done') {
@@ -814,7 +838,8 @@ function renderContent() {
         layoutBtn('board', '🗂️ Tablero'), layoutBtn('list', '☰ Lista')),
       projectLayout === 'board' ? null
         : h('button', { class: 'btn small', onclick: () => openProjectDialog(null, g.id) }, '＋ Nuevo proyecto'),
-      h('button', { class: 'btn small', onclick: () => openGroupDialog(g.id) }, '✏️ Editar grupo')));
+      h('button', { class: 'btn small', onclick: () => openGroupDialog(g.id) }, '✏️ Editar grupo'),
+      h('button', { class: 'btn small', onclick: () => openShareDialog('group', g.id) }, '👥 Compartir')));
     const projects = projectsOfGroup(g.id);
     if (projectLayout === 'board') {
       nodes.push(renderGroupBoard(g, projects));
@@ -842,7 +867,8 @@ function renderContent() {
     nodes.push(h('div', { class: 'content-actions' },
       h('div', { class: 'view-switch', role: 'group', 'aria-label': 'Forma de ver el proyecto' },
         layoutBtn('board', '🗂️ Tablero'), layoutBtn('list', '☰ Lista')),
-      h('button', { class: 'btn small', onclick: () => openProjectDialog(id) }, '✏️ Editar proyecto')));
+      h('button', { class: 'btn small', onclick: () => openProjectDialog(id) }, '✏️ Editar proyecto'),
+      h('button', { class: 'btn small', onclick: () => openShareDialog('project', id) }, '👥 Compartir')));
 
     if (projectLayout === 'board') {
       nodes.push(renderBoard(p));
@@ -984,7 +1010,7 @@ function renderGroupBoard(g, projects) {
 // Cambia el orden de un proyecto dentro de su grupo (dir = -1 izquierda, 1 derecha)
 function moveProjectInGroup(projectId, dir) {
   const p = projectById(projectId);
-  const siblings = projectsOfGroup(p.groupId || '');
+  const siblings = projectsOfGroup(groupOf(p));
   const other = siblings[siblings.indexOf(p) + dir];
   if (!other) return;
   const a = data.projects.indexOf(p), b = data.projects.indexOf(other);
@@ -1254,6 +1280,7 @@ function openTaskDialog(id, defaults = {}) {
   $('#step-new').value = '';
   renderStepsEditor();
   $('#btn-delete-task').hidden = !task;
+  $('#btn-share-task').hidden = !task;
 
   taskDialog.showModal();
   taskForm.elements.title.focus();
@@ -1273,6 +1300,12 @@ taskForm.addEventListener('submit', (e) => {
     reminder: f.reminder.value === '' ? null : Number(f.reminder.value),
   };
   if (!fields.title) return;
+  // Tarea compartida cuyo proyecto no ves: si no elegiste otro, sigue en el proyecto de su dueño
+  const original = editingTaskId && data.tasks.find((t) => t.id === editingTaskId);
+  if (original && !fields.projectId && original.projectId && !projectById(original.projectId)) {
+    fields.projectId = original.projectId;
+    fields.bucketId = original.bucketId;
+  }
   addStepFromInput();  // si dejaste un paso escrito sin presionar Enter, también se guarda
   fields.steps = sanitizeSteps(dialogSteps);
   if (fields.reminder !== null && !fields.date) {
@@ -1478,6 +1511,10 @@ taskForm.elements.date.addEventListener('change', () => {
   }
 });
 
+$('#btn-share-task').addEventListener('click', () => {
+  if (editingTaskId) openShareDialog('task', editingTaskId);
+});
+
 $('#btn-delete-task').addEventListener('click', () => {
   const t = data.tasks.find((x) => x.id === editingTaskId);
   const msg = t?.repeat && !t.done
@@ -1505,7 +1542,7 @@ function openProjectDialog(id, defaultGroupId = '') {
     ...data.groups.map((g) => h('option', { value: g.id }, g.name)));
   // Un proyecto nuevo creado desde la vista de un grupo queda en ese grupo
   const fromView = currentView.startsWith('group:') ? currentView.slice(6) : '';
-  groupSelect.value = p ? (p.groupId || '') : (defaultGroupId || fromView);
+  groupSelect.value = p ? groupOf(p) : (defaultGroupId || fromView);
   const current = p ? p.color : COLORS[data.projects.length % COLORS.length];
 
   $('#swatches').replaceChildren(...COLORS.map((c) => {
@@ -1525,8 +1562,11 @@ projectForm.addEventListener('submit', (e) => {
   e.preventDefault();
   const name = projectForm.elements.name.value.trim();
   const color = projectForm.querySelector('input[name="color"]:checked')?.value || COLORS[0];
-  const groupId = groupById(projectForm.elements.groupId.value) ? projectForm.elements.groupId.value : '';
+  let groupId = groupById(projectForm.elements.groupId.value) ? projectForm.elements.groupId.value : '';
   if (!name) return;
+  const editing = editingProjectId && projectById(editingProjectId);
+  // Un proyecto compartido cuyo grupo no ves: si no elegiste otro, sigue en el grupo de su dueño
+  if (editing && !groupId && editing.groupId && !groupById(editing.groupId)) groupId = editing.groupId;
   if (editingProjectId) {
     Object.assign(projectById(editingProjectId), { name, color, groupId });
   } else {
@@ -1542,6 +1582,10 @@ projectForm.addEventListener('submit', (e) => {
 
 $('#btn-delete-project').addEventListener('click', () => {
   const id = editingProjectId;
+  if (!isMine('project', id)) {
+    alert(`Este proyecto es de ${ownerOf('project', id)}: solo esa persona puede eliminarlo.\n\nSi ya no quieres verlo, abre "Compartir" y toca "Salir".`);
+    return;
+  }
   const n = data.tasks.filter((t) => t.projectId === id).length;
   const msg = n
     ? `¿Eliminar este proyecto y sus ${n} tareas? Esta acción no se puede deshacer.`
@@ -1592,6 +1636,10 @@ groupForm.addEventListener('submit', (e) => {
 $('#btn-delete-group').addEventListener('click', () => {
   const g = groupById(editingGroupId);
   if (!g) return;
+  if (!isMine('group', g.id)) {
+    alert(`Este grupo es de ${ownerOf('group', g.id)}: solo esa persona puede eliminarlo.\n\nSi ya no quieres verlo, abre "Compartir" y toca "Salir".`);
+    return;
+  }
   const projects = projectsOfGroup(g.id);
   const msg = projects.length
     ? `¿Eliminar el grupo «${g.name}»?\n\nSus ${projects.length} proyectos y sus tareas NO se borran: quedarán "Sin grupo".`

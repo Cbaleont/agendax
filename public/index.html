@@ -97,6 +97,49 @@
     </form>
   </dialog>
 
+  <!-- VENTANA: compartir un grupo, proyecto o tarea -->
+  <dialog id="share-dialog">
+    <form id="share-form">
+      <h2 id="share-title">Compartir</h2>
+      <p class="hint" id="share-hint"></p>
+      <ul class="share-members" id="share-members"></ul>
+      <div id="share-owner-tools">
+        <label>Agregar a alguien que ya usa AgendaX
+          <span class="share-add">
+            <input name="username" maxlength="40" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Su usuario">
+            <button type="submit" class="btn">Agregar</button>
+          </span>
+        </label>
+        <p class="share-or">¿Aún no usa AgendaX? Mándale una invitación:</p>
+        <div class="share-invite">
+          <button type="button" class="btn whatsapp" id="share-whatsapp">Invitar por WhatsApp</button>
+          <button type="button" class="btn" id="share-copy">Copiar enlace</button>
+        </div>
+        <small class="hint">Cada enlace sirve para una sola persona y vence en 7 días.</small>
+      </div>
+      <p class="form-error" id="share-error" role="alert"></p>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button type="button" class="btn" data-close>Cerrar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- VENTANA: abriste un enlace de invitación -->
+  <dialog id="invite-dialog">
+    <form method="dialog" class="import-form">
+      <h2>👥 Te invitaron a AgendaX</h2>
+      <p id="invite-text"></p>
+      <p class="hint" id="invite-hint"></p>
+      <div class="dialog-actions">
+        <button class="btn" value="">Ahora no</button>
+        <span class="spacer"></span>
+        <button class="btn" value="login" id="invite-login">Ya tengo cuenta</button>
+        <button class="btn primary" value="go" id="invite-go">Crear mi cuenta</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- VENTANA: primera sincronización en un dispositivo que ya tiene tareas -->
   <dialog id="first-sync-dialog">
     <form method="dialog" class="import-form">
@@ -216,6 +259,7 @@
       <small class="hint" id="reminder-hint"></small>
       <div class="dialog-actions">
         <button type="button" class="btn danger" id="btn-delete-task">Eliminar</button>
+        <button type="button" class="btn" id="btn-share-task" hidden>👥 Compartir</button>
         <span class="spacer"></span>
         <button type="button" class="btn" data-close>Cancelar</button>
         <button type="submit" class="btn primary">Guardar</button>

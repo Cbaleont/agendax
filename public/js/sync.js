@@ -10,7 +10,7 @@
    cosas distintas en el PC y en el celular, no se pierde ninguna.
    ===================================================================== */
 
-const SYNC_KEY = 'agendax-sync';     // { user, rev, snap: { "task:id": "json" } }
+const SYNC_KEY = 'agendax-sync';     // { user, rev, snap: { "task:id": "json" }, meta: { "task:id": {mine, owner, shared} } }
 const SYNC_EVERY_MS = 20_000;
 const SYNC_DELAY_MS = 1_200;         // espera tras un cambio (junta varios cambios seguidos)
 
@@ -25,7 +25,10 @@ let lastSyncAt = null;
 function loadSyncState() {
   try {
     const s = JSON.parse(localStorage.getItem(SYNC_KEY));
-    if (s && typeof s.user === 'string' && s.snap && typeof s.snap === 'object') return s;
+    if (s && typeof s.user === 'string' && s.snap && typeof s.snap === 'object') {
+      if (!s.meta || typeof s.meta !== 'object') s.meta = {};
+      return s;
+    }
   } catch { /* nada guardado */ }
   return null;
 }
@@ -35,10 +38,22 @@ function saveSyncState() {
 }
 
 // Convierte los datos de la app en piezas sueltas: "task:abc" → { kind, id, data }
+// El orden del menú y si un grupo está abierto o cerrado son de cada persona:
+// en lo que te compartieron se conservan los valores del dueño (no se los cambias)
+function keepOwnerView(kind, id, data) {
+  if (isMine(kind, id)) return data;
+  let remote;
+  try { remote = JSON.parse(syncState?.snap?.[kind + ':' + id] || 'null'); } catch { remote = null; }
+  if (!remote) return data;
+  return kind === 'group' ? { ...data, pos: remote.pos, collapsed: remote.collapsed } : { ...data, pos: remote.pos };
+}
+
 function toItems(d) {
   const items = new Map();
-  d.groups.forEach((g, pos) => items.set('group:' + g.id, { kind: 'group', id: g.id, data: { ...g, pos } }));
-  d.projects.forEach((p, pos) => items.set('project:' + p.id, { kind: 'project', id: p.id, data: { ...p, pos } }));
+  d.groups.forEach((g, pos) => items.set('group:' + g.id,
+    { kind: 'group', id: g.id, data: keepOwnerView('group', g.id, { ...g, pos }) }));
+  d.projects.forEach((p, pos) => items.set('project:' + p.id,
+    { kind: 'project', id: p.id, data: keepOwnerView('project', p.id, { ...p, pos }) }));
   d.tasks.forEach((t) => items.set('task:' + t.id, { kind: 'task', id: t.id, data: t }));
   return items;
 }
@@ -109,10 +124,28 @@ async function syncNow() {
       else syncState.snap[key] = beforeJson.get(key);
     }
 
-    // Lo que llegó de otros dispositivos. Si mientras tanto cambiaste esa misma
-    // pieza aquí, se queda tu versión (se sube en la siguiente vuelta).
+    // Lo que llegó de otros dispositivos (o de otras personas). Si mientras tanto
+    // cambiaste esa misma pieza aquí, se queda tu versión (se sube en la siguiente vuelta).
     const now = toItems(data);
     let changedHere = false;
+    const metaBefore = JSON.stringify(syncState.meta);
+    if (res.full) {
+      // Lista completa: lo que ya no está es algo que dejaron de compartirte
+      const keep = new Set(res.items.filter((r) => !r.deleted).map((r) => r.kind + ':' + r.id));
+      for (const key of Object.keys(syncState.snap)) {
+        if (keep.has(key)) continue;
+        delete syncState.snap[key];
+        delete syncState.meta[key];
+        const editedMeanwhile = JSON.stringify(now.get(key)?.data) !== beforeJson.get(key);
+        if (!editedMeanwhile && now.has(key)) { now.delete(key); changedHere = true; }
+      }
+    }
+    for (const r of res.items) {
+      const mkey = r.kind + ':' + r.id;
+      if (r.deleted) delete syncState.meta[mkey];
+      else syncState.meta[mkey] = { mine: r.mine !== false, owner: r.owner || '', shared: r.shared || 0 };
+    }
+    if (JSON.stringify(syncState.meta) !== metaBefore) changedHere = true;
     for (const r of res.items) {
       const key = r.kind + ':' + r.id;
       const editedMeanwhile = JSON.stringify(now.get(key)?.data) !== beforeJson.get(key);
@@ -173,6 +206,8 @@ async function startSyncAfterLogin(username) {
   }
 
   const snap = Object.fromEntries([...cloud].map(([k, v]) => [k, JSON.stringify(v.data)]));
+  const meta = Object.fromEntries(res.items.filter((r) => !r.deleted)
+    .map((r) => [r.kind + ':' + r.id, { mine: r.mine !== false, owner: r.owner || '', shared: r.shared || 0 }]));
   if (mode === 'cloud') {
     data = fromItems(cloud);
   } else if (mode === 'merge') {
@@ -180,7 +215,7 @@ async function startSyncAfterLogin(username) {
     data = fromItems(cloud);
     mergeData(local);                        // suma lo de aquí sin repetir
   }
-  syncState = { user: username, rev: res.rev, snap };
+  syncState = { user: username, rev: res.rev, snap, meta };
   saveSyncState();
   localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
   render();
@@ -212,18 +247,22 @@ async function openLoginDialog(createAccount = false) {
   form.reset();
   $('#login-error').textContent = '';
   try { registroMode = (await api('me')).registro; } catch { /* sin conexión */ }
-  const canCreate = registroMode !== 'cerrado';
+  const canCreate = registroMode !== 'cerrado' || !!pendingInvite;
   const creating = createAccount && canCreate;
   form.dataset.mode = creating ? 'registro' : 'login';
   $('#login-title').textContent = creating ? 'Crear tu cuenta' : 'Entrar a AgendaX';
   $('#login-submit').textContent = creating ? 'Crear cuenta' : 'Entrar';
-  $('#login-codigo-row').hidden = !(creating && registroMode === 'con-codigo');
+  $('#login-codigo-row').hidden = !(creating && registroMode === 'con-codigo' && !pendingInvite);
   $('#login-switch').hidden = !canCreate;
   $('#login-switch').textContent = creating ? '¿Ya tienes cuenta? Entrar' : '¿No tienes cuenta? Crear una';
   form.elements.password.autocomplete = creating ? 'new-password' : 'current-password';
   $('#login-hint').textContent = creating
     ? 'Usuario: de 3 a 40 letras o números, sin espacios. Contraseña: mínimo 8 caracteres.'
     : 'Con tu usuario, tus tareas se sincronizan entre el PC y el celular.';
+  if (pendingInvite?.info) {
+    $('#login-hint').textContent = `Invitación de ${pendingInvite.info.de}: ${pendingInvite.info.tipo} «${pendingInvite.info.nombre}». ` +
+      $('#login-hint').textContent;
+  }
   dlg.showModal();
   form.elements.username.focus();
 }
@@ -241,16 +280,28 @@ $('#login-form').addEventListener('submit', async (e) => {
     password: form.elements.password.value,
   };
   if (creating) body.codigo = form.elements.codigo.value.trim();
+  if (creating && pendingInvite) body.invitacion = pendingInvite.token;
   const btn = $('#login-submit');
   btn.disabled = true;
   $('#login-error').textContent = '';
   try {
     const res = await api(creating ? 'registro' : 'login', body);
     $('#login-dialog').close();
+    // Si llegaste con una invitación y ya tenías cuenta, se acepta ahora
+    let joined = res.invitacion?.ok ? res.invitacion : null;
+    if (!creating && pendingInvite) {
+      joined = await api('invitacion/aceptar', { token: pendingInvite.token }).catch((err) => {
+        showInfo('⚠️ ' + err.message);
+        return null;
+      });
+    }
+    if (pendingInvite) forgetInvite();
     const ok = await startSyncAfterLogin(res.user.username);
     if (ok) {
       closeSidebar();
-      showInfo(`✅ Entraste como ${res.user.username}. Tus tareas se sincronizan solas.`);
+      showInfo(joined
+        ? `✅ Listo, ${res.user.username}: ya tienes ${joined.tipo} «${joined.nombre}» que te compartió ${joined.de}.`
+        : `✅ Entraste como ${res.user.username}. Tus tareas se sincronizan solas.`);
     }
   } catch (err) {
     $('#login-error').textContent = err instanceof TypeError
@@ -275,6 +326,203 @@ async function logout() {
   setView('today');
   setSyncStatus('off');
   showInfo('Saliste de tu cuenta.');
+}
+
+/* ---------- Compartir ---------- */
+
+let shareTarget = null;          // { kind, id }
+let shareInviteToken = null;     // enlace preparado al abrir la ventana (sirve una vez)
+let shareInviteInfo = null;
+
+const SHARE_WHAT = {
+  group: ['grupo', 'Podrán ver y editar este grupo, sus proyectos y sus tareas. Solo el dueño puede eliminar el grupo.'],
+  project: ['proyecto', 'Podrán ver y editar este proyecto y sus tareas. Solo el dueño puede eliminar el proyecto.'],
+  task: ['tarea', 'Podrán ver y editar esta tarea.'],
+};
+
+function shareItemName(kind, id) {
+  if (kind === 'group') return groupById(id)?.name || '';
+  if (kind === 'project') return projectById(id)?.name || '';
+  return data.tasks.find((t) => t.id === id)?.title || '';
+}
+
+async function openShareDialog(kind, id) {
+  if (!syncState) {
+    if (confirm('Para compartir necesitas entrar con tu usuario de AgendaX.\n\n¿Entrar ahora?')) openLoginDialog(false);
+    return;
+  }
+  shareTarget = { kind, id };
+  shareInviteToken = null;
+  const [word, hint] = SHARE_WHAT[kind];
+  $('#share-title').textContent = `Compartir ${word} «${shareItemName(kind, id)}»`;
+  $('#share-hint').textContent = hint;
+  $('#share-error').textContent = '';
+  $('#share-members').replaceChildren(h('li', { class: 'muted' }, 'Cargando…'));
+  $('#share-form').reset();
+  const mine = isMine(kind, id);
+  $('#share-owner-tools').hidden = !mine;
+  const dlg = $('#share-dialog');
+  if (!dlg.open) dlg.showModal();
+  // Primero se asegura de que esté en el servidor (por si lo acabas de crear)
+  await syncNow();
+  await loadMembers();
+  if (mine) prepareInvite();
+}
+
+async function loadMembers() {
+  const { kind, id } = shareTarget;
+  try {
+    renderMembers(await api('compartir/miembros', { kind, id }));
+  } catch (err) {
+    $('#share-members').replaceChildren();
+    $('#share-error').textContent = err instanceof TypeError ? 'Necesitas internet para compartir.' : err.message;
+    $('#share-owner-tools').hidden = true;
+  }
+}
+
+function renderMembers(info) {
+  const me = syncState?.user || '';
+  const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+  const rows = [h('li', null, h('span', { class: 'member-name' }, '👑 ' + info.owner + (same(info.owner, me) ? ' (tú)' : '')),
+    h('span', { class: 'muted' }, 'dueño'))];
+  for (const name of info.members) {
+    const self = same(name, me);
+    const canRemove = info.mine || self;
+    rows.push(h('li', null,
+      h('span', { class: 'member-name' }, '👤 ' + name + (self ? ' (tú)' : '')),
+      canRemove ? h('button', {
+        type: 'button', class: 'link-btn danger-link',
+        onclick: () => removeMember(name, self),
+      }, self ? 'Salir' : 'Quitar') : null));
+  }
+  if (!info.members.length) rows.push(h('li', { class: 'muted' }, 'Todavía no lo compartes con nadie.'));
+  $('#share-members').replaceChildren(...rows);
+}
+
+async function removeMember(name, self) {
+  const { kind, id } = shareTarget;
+  const msg = self
+    ? `¿Salir? Dejarás de ver ${SHARE_WHAT[kind][0] === 'tarea' ? 'esta tarea' : 'este ' + SHARE_WHAT[kind][0]} en tus dispositivos.`
+    : `¿Quitar a ${name}? Dejará de verlo en sus dispositivos.`;
+  if (!confirm(msg)) return;
+  try {
+    renderMembers({ ...(await api('compartir/quitar', { kind, id, username: name })), mine: !self });
+    await syncNow();
+    if (self) { $('#share-dialog').close(); render(); showInfo('Saliste de lo compartido.'); }
+  } catch (err) {
+    $('#share-error').textContent = err.message;
+  }
+}
+
+$('#share-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const input = e.target.elements.username;
+  const username = input.value.trim();
+  if (!username) return;
+  $('#share-error').textContent = '';
+  try {
+    renderMembers({ ...(await api('compartir', { ...shareTarget, username })), mine: true });
+    input.value = '';
+    syncNow();
+    showInfo(`✅ Compartido con ${username}.`);
+  } catch (err) {
+    $('#share-error').textContent = err instanceof TypeError ? 'Necesitas internet para compartir.' : err.message;
+  }
+});
+
+// El enlace se prepara apenas se abre la ventana: así el botón de WhatsApp
+// abre WhatsApp al instante (los navegadores bloquean ventanas abiertas tarde)
+async function prepareInvite() {
+  shareInviteToken = null;
+  try {
+    const r = await api('invitar', shareTarget);
+    shareInviteToken = r.token;
+    shareInviteInfo = r;
+  } catch (err) {
+    $('#share-error').textContent = err instanceof TypeError ? 'Necesitas internet para invitar.' : err.message;
+  }
+}
+
+function inviteMessage() {
+  const url = `${location.origin}/?invitacion=${shareInviteToken}`;
+  return `Hola 👋 Te invito ${aTipo(shareInviteInfo.tipo)} «${shareInviteInfo.nombre}» en AgendaX, mi agenda de tareas.\n\n` +
+    `Abre este enlace, crea tu usuario e instala la app (sirve una sola vez y vence en ${shareInviteInfo.dias} días):\n${url}`;
+}
+
+$('#share-whatsapp').addEventListener('click', () => {
+  if (!shareInviteToken) { $('#share-error').textContent = 'Preparando el enlace… intenta de nuevo en un momento.'; return; }
+  window.open('https://wa.me/?text=' + encodeURIComponent(inviteMessage()), '_blank', 'noopener');
+  showInfo('Se abrió WhatsApp: elige a la persona y envía el mensaje.');
+  prepareInvite();     // el siguiente clic usa un enlace nuevo (cada uno sirve una vez)
+});
+
+$('#share-copy').addEventListener('click', async () => {
+  if (!shareInviteToken) { $('#share-error').textContent = 'Preparando el enlace… intenta de nuevo en un momento.'; return; }
+  try {
+    await navigator.clipboard.writeText(inviteMessage());
+    showInfo('📋 Invitación copiada. Pégala en WhatsApp, correo o donde quieras.');
+    prepareInvite();
+  } catch {
+    prompt('Copia esta invitación:', inviteMessage());
+    prepareInvite();
+  }
+});
+
+/* ---------- Abriste un enlace de invitación ---------- */
+
+const INVITE_KEY = 'agendax-invitacion';
+let pendingInvite = null;        // { token, info }
+// "el grupo" → "al grupo", "la tarea" → "a la tarea"
+const aTipo = (t) => (t.startsWith('el ') ? 'al ' + t.slice(3) : 'a ' + t);
+
+function forgetInvite() {
+  pendingInvite = null;
+  sessionStorage.removeItem(INVITE_KEY);
+}
+
+async function checkInviteLink() {
+  const params = new URLSearchParams(location.search);
+  const fromUrl = params.get('invitacion');
+  if (fromUrl) {
+    sessionStorage.setItem(INVITE_KEY, fromUrl);
+    history.replaceState(null, '', location.pathname);   // el enlace no queda en la barra ni en el historial
+  }
+  const token = fromUrl || sessionStorage.getItem(INVITE_KEY);
+  if (!token) return;
+  let info;
+  try {
+    info = await api('invitacion/ver', { token });
+  } catch (err) {
+    forgetInvite();
+    if (!(err instanceof TypeError)) alert(err.message);
+    return;
+  }
+  pendingInvite = { token, info };
+  $('#invite-text').textContent = `${info.de} te invitó ${aTipo(info.tipo)} «${info.nombre}».`;
+  const logged = !!syncState;
+  $('#invite-hint').textContent = logged
+    ? `Al aceptar, lo verás junto a tus tareas, como ${syncState.user}.`
+    : 'Crea tu usuario (o entra si ya tienes uno). Después instala la app desde el menú del navegador.';
+  $('#invite-login').hidden = logged;
+  $('#invite-go').textContent = logged ? 'Aceptar' : 'Crear mi cuenta';
+  const dlg = $('#invite-dialog');
+  dlg.returnValue = '';
+  dlg.showModal();
+  dlg.addEventListener('close', async () => {
+    const choice = dlg.returnValue;
+    if (!choice) { forgetInvite(); return; }
+    if (choice === 'login') { openLoginDialog(false); return; }
+    if (!logged) { openLoginDialog(true); return; }
+    try {
+      const r = await api('invitacion/aceptar', { token });
+      await syncNow();
+      showInfo(`✅ Ya tienes ${r.tipo} «${r.nombre}» que te compartió ${r.de}.`);
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      forgetInvite();
+    }
+  }, { once: true });
 }
 
 /* ---------- Botón y estado en el menú ---------- */
@@ -327,6 +575,7 @@ async function initSync() {
   renderSyncButton();
   // syncNow() no hace nada si no entraste con tu usuario
   if (syncState) syncNow();
+  if (syncAvailable) checkInviteLink();
   setInterval(() => { if (document.visibilityState === 'visible') syncNow(); }, SYNC_EVERY_MS);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncNow(); });
   window.addEventListener('online', syncNow);

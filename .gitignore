@@ -28,3 +28,4 @@ data/
 
 # Imágenes sueltas en la carpeta principal (el logo oficial está en public/icons)
 /*.png
+*.bak

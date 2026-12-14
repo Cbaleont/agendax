@@ -44,6 +44,16 @@ después nadie más puede registrarse.
 - Contraseñas cifradas (bcrypt), sesión en cookie segura, máximo 10 intentos
   de entrar cada 15 minutos.
 
+## Compartir
+
+- En un grupo o proyecto: **👥 Compartir**. En una tarea: ábrela → **👥 Compartir**.
+- Si la otra persona ya usa AgendaX, escribe su usuario. Si no, **Invitar por
+  WhatsApp**: se manda un enlace que sirve una sola vez y vence en 7 días. Con
+  ese enlace la persona crea su cuenta (sin enlace no se pueden crear cuentas).
+- Quien recibe algo compartido puede verlo y editarlo. Solo el dueño puede
+  eliminar un grupo o proyecto completo y decidir con quién se comparte.
+- Cualquiera puede salirse de lo que le compartieron (**Compartir → Salir**).
+
 ## Archivos
 
 | Archivo (dentro de `public/`) | Para qué sirve |

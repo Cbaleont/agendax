@@ -554,3 +554,23 @@ dialog .step-new { font-size: 14px; border-style: dashed; }
 .icon-btn .ui-icon { width: 18px; height: 18px; }
 .group-header .ui-icon, .bucket-header .ui-icon { width: 20px; height: 20px; }
 .project-column .bucket-header .folder-icon { margin-left: 4px; }
+
+/* ===== Compartir ===== */
+.shared-mark { font-size: 12px; margin-left: 4px; flex-shrink: 0; }
+.shared-chip { background: #eef6ff; color: #1d4ed8; }
+.share-members { list-style: none; margin: 8px 0 14px; padding: 0; border: 1px solid var(--border, #e5e7eb); border-radius: 10px; }
+.share-members li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 12px; }
+.share-members li + li { border-top: 1px solid var(--border, #e5e7eb); }
+.share-members .muted { color: var(--muted); font-size: 13px; }
+.member-name { overflow-wrap: anywhere; }
+.danger-link { color: var(--high, #dc2626); }
+#share-form label { display: flex; flex-direction: column; gap: 6px; }
+.share-add { display: flex; gap: 8px; }
+.share-add input { flex: 1; min-width: 0; }
+.share-or { margin: 14px 0 6px; font-size: 14px; }
+.share-invite { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; }
+.btn.whatsapp { background: #25d366; border-color: #25d366; color: #fff; font-weight: 600; }
+.btn.whatsapp:hover { background: #1ebe5a; }
+#share-dialog { width: min(480px, 94vw); }
+#invite-dialog .dialog-actions { flex-wrap: wrap; }
+#invite-dialog { width: min(440px, 94vw); }
