@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <!-- Tarea: cuadro con check verde -->
+  <rect x="13" y="13" width="74" height="74" rx="16" fill="#fff" stroke="#787878" stroke-width="7"/>
+  <polyline points="31,52 45,66 71,37" fill="none" stroke="#12c048" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

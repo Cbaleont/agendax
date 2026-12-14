@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <!-- Proyecto: carpeta (en la app la pestaña toma el color del proyecto) -->
+  <path d="M12 32 q0-12 12-12 h21 q5 0 8 3 l7 7 h24 q12 0 12 12 v34 q0 12-12 12 H24 q-12 0-12-12 Z" fill="#fff"/>
+  <path d="M12 44 V32 q0-12 12-12 h21 q5 0 8 3 l7 7 h24 q12 0 12 12 v2 Z" fill="#f80000"/>
+  <path d="M12 32 q0-12 12-12 h21 q5 0 8 3 l7 7 h24 q12 0 12 12 v34 q0 12-12 12 H24 q-12 0-12-12 Z" fill="none" stroke="#787878" stroke-width="7" stroke-linejoin="round"/>
+</svg>

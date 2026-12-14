@@ -167,17 +167,15 @@ button { cursor: pointer; }
 .check {
   flex-shrink: 0;
   width: 22px; height: 22px; margin-top: 1px;
-  border-radius: 50%;
-  border: 2px solid var(--muted);
-  background: transparent;
+  border-radius: 6px;                       /* cuadro, como el ícono de tarea */
+  border: 2px solid #9ca3af;
+  background: #fff center / 16px no-repeat;
   display: grid; place-items: center;
-  color: #fff; font-size: 13px; line-height: 1;
 }
 .task.prio-1 .check { border-color: var(--high); }
 .task.prio-2 .check { border-color: var(--medium); }
-.check:hover::after { content: "✓"; color: var(--muted); }
-.task.done .check { background: var(--primary); border-color: var(--primary); }
-.task.done .check::after { content: "✓"; color: #fff; }
+.check:hover { background-image: url("../icons/ui/check.svg"); opacity: .55; }
+.task.done .check { background-image: url("../icons/ui/check.svg"); border-color: #787878; opacity: 1; }
 .task-body { flex: 1; min-width: 0; cursor: pointer; }
 .task-title { word-wrap: break-word; }
 .task.done .task-title { text-decoration: line-through; color: var(--muted); }
@@ -548,3 +546,11 @@ dialog .step-new { font-size: 14px; border-style: dashed; }
 #login-form label input { width: 100%; }
 #login-form .hint { margin-top: 0; }
 #login-dialog .link-btn { padding: 4px 0; }
+
+/* ===== Íconos de AgendaX (grupo, proyecto, tarea) ===== */
+.ui-icon { width: 18px; height: 18px; display: inline-block; vertical-align: middle; flex-shrink: 0; }
+.nav .ico .ui-icon { width: 20px; height: 20px; }
+.chip .ui-icon { width: 14px; height: 14px; }
+.icon-btn .ui-icon { width: 18px; height: 18px; }
+.group-header .ui-icon, .bucket-header .ui-icon { width: 20px; height: 20px; }
+.project-column .bucket-header .folder-icon { margin-left: 4px; }

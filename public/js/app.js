@@ -106,7 +106,7 @@ function sampleData() {
   return sanitizeData({
     projects: [personal, trabajo],
     tasks: [
-      mk('👋 Bienvenido: toca el círculo para completar esta tarea', { date: t }),
+      mk('👋 Bienvenido: toca el cuadro para completar esta tarea', { date: t }),
       mk('Toca el texto de una tarea para editarla', { date: t, notes: 'Puedes cambiar fecha, hora, prioridad y proyecto.' }),
       mk('Revisar correo pendiente', { projectId: trabajo.id, date: t, time: '09:00', priority: 2 }),
       mk('Reunión de planificación', { projectId: trabajo.id, date: addDays(t, 1), time: '10:30', priority: 1, reminder: 15 }),
@@ -577,6 +577,32 @@ function dot(color) {
   return d;
 }
 
+// Íconos de AgendaX: grupo (personas), proyecto (carpeta) y tarea (cuadro con check)
+function uiIcon(name) {
+  return h('img', { class: 'ui-icon', src: `icons/ui/${name}.svg`, alt: '', 'aria-hidden': 'true' });
+}
+
+// Carpeta de proyecto: la pestaña de arriba toma el color del proyecto
+const FOLDER_BODY = 'M12 32 q0-12 12-12 h21 q5 0 8 3 l7 7 h24 q12 0 12 12 v34 q0 12-12 12 H24 q-12 0-12-12 Z';
+const FOLDER_TAB = 'M12 44 V32 q0-12 12-12 h21 q5 0 8 3 l7 7 h24 q12 0 12 12 v2 Z';
+function folderIcon(color) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 100 100');
+  svg.setAttribute('class', 'ui-icon folder-icon');
+  svg.setAttribute('aria-hidden', 'true');
+  const part = (d, attrs) => {
+    const p = document.createElementNS(NS, 'path');
+    p.setAttribute('d', d);
+    for (const [k, v] of Object.entries(attrs)) p.setAttribute(k, v);
+    svg.append(p);
+  };
+  part(FOLDER_BODY, { fill: '#fff' });
+  part(FOLDER_TAB, { fill: safeColor(color) });
+  part(FOLDER_BODY, { fill: 'none', stroke: '#787878', 'stroke-width': '7', 'stroke-linejoin': 'round' });
+  return svg;
+}
+
 function render() {
   renderSidebar();
   renderHeader();
@@ -598,7 +624,7 @@ function renderSidebar() {
   const projectButton = (p, nested) => {
     const n = pending().filter((t) => t.projectId === p.id).length;
     const btn = h('button', { class: (currentView === 'project:' + p.id ? 'active' : '') + (nested ? ' nested' : '') },
-      h('span', { class: 'ico' }, dot(p.color)),
+      h('span', { class: 'ico' }, folderIcon(p.color)),
       h('span', { class: 'label' }, p.name),
       h('span', { class: 'count' }, n || ''));
     btn.addEventListener('click', () => setView('project:' + p.id));
@@ -616,7 +642,7 @@ function renderSidebar() {
       onclick: () => { g.collapsed = !g.collapsed; saveData(); renderSidebar(); },
     }, g.collapsed ? '▸' : '▾');
     const head = h('button', { class: 'group-name' + (currentView === 'group:' + g.id ? ' active' : '') },
-      h('span', { class: 'ico' }, '📁'),
+      h('span', { class: 'ico' }, uiIcon('grupo')),
       h('span', { class: 'label' }, g.name),
       h('span', { class: 'count' }, n || ''));
     head.addEventListener('click', () => setView('group:' + g.id));
@@ -657,7 +683,7 @@ function renderHeader() {
       const p = projectById(currentView.slice(8));
       const g = p && groupById(p.groupId);
       title = p ? p.name : 'Proyecto';
-      subtitle = p ? `${g ? '📁 ' + g.name + ' · ' : ''}${pending().filter((x) => x.projectId === p.id).length} pendientes` : '';
+      subtitle = p ? `${g ? 'Grupo ' + g.name + ' · ' : ''}${pending().filter((x) => x.projectId === p.id).length} pendientes` : '';
     }
   }
   $('#view-title').textContent = title;
@@ -680,7 +706,7 @@ function taskItem(task) {
       h('div', { class: 'task-meta' },
         task.date ? h('span', { class: 'chip' + (overdue ? ' overdue' : '') },
           '📅 ' + friendlyDate(task.date) + (task.time ? ' · ' + task.time : '')) : null,
-        p && !currentView.startsWith('project:') ? h('span', { class: 'chip' }, dot(p.color),
+        p && !currentView.startsWith('project:') ? h('span', { class: 'chip' }, folderIcon(p.color),
           p.name + (p.buckets.length > 1 ? ' › ' + (bucketById(p.id, task.bucketId)?.name || '') : '')) : null,
         task.priority < 3 ? h('span', { class: 'chip' }, PRIORITY_LABEL[task.priority]) : null,
         stepsChip(task),
@@ -723,7 +749,7 @@ function stepsChecklist(task) {
 function group(title, tasks, opts = {}) {
   return h('div', { class: 'group' },
     h('div', { class: 'group-header' + (opts.overdue ? ' overdue' : '') },
-      opts.color ? dot(opts.color) : null,
+      opts.color ? folderIcon(opts.color) : null,
       title, h('span', { class: 'muted' }, String(tasks.length))),
     h('ul', { class: 'task-list' }, tasks.map(taskItem)));
 }
@@ -797,11 +823,11 @@ function renderContent() {
       const title = h('button', { class: 'link-btn group-project-link', onclick: () => setView('project:' + p.id) }, p.name + ' ›');
       nodes.push(tasks.length
         ? group(title, tasks, { color: p.color })
-        : h('div', { class: 'group' }, h('div', { class: 'group-header' }, dot(p.color), title,
+        : h('div', { class: 'group' }, h('div', { class: 'group-header' }, folderIcon(p.color), title,
             h('span', { class: 'muted' }, 'sin tareas pendientes'))));
     }
     if (!projects.length && projectLayout !== 'board') {
-      nodes.push(emptyState('📁', 'Este grupo aún no tiene proyectos. Crea uno en la vista Tablero, o abre un proyecto, toca "Editar proyecto" y elige este grupo.'));
+      nodes.push(emptyState('👥', 'Este grupo aún no tiene proyectos. Crea uno en la vista Tablero, o abre un proyecto, toca "Editar proyecto" y elige este grupo.'));
     }
 
   } else if (currentView.startsWith('project:')) {
@@ -983,7 +1009,7 @@ function projectColumn(p, index, last) {
       menuItem('→ Mover a la derecha', () => moveProjectInGroup(p.id, 1), { disabled: index === last })));
 
   const header = h('div', { class: 'bucket-header' },
-    dot(p.color),
+    folderIcon(p.color),
     h('button', { class: 'bucket-name', title: 'Abrir proyecto', onclick: () => setView('project:' + p.id) }, p.name),
     h('span', { class: 'bucket-count' }, String(open.length)), menu);
 
