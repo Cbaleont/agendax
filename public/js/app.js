@@ -81,6 +81,9 @@ function loadData() {
   } catch (err) {
     console.warn('No se pudieron leer los datos guardados:', err);
   }
+  // Quien llega con un enlace de invitación empieza vacío: solo verá lo que le compartan
+  // (los ejemplos "Personal" y "Trabajo" se confundían con los proyectos de quien invita)
+  if (new URLSearchParams(location.search).has('invitacion')) return { groups: [], projects: [], tasks: [] };
   return sampleData();
 }
 
