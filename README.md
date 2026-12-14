@@ -53,6 +53,13 @@ después nadie más puede registrarse.
 - Quien recibe algo compartido puede verlo y editarlo. Solo el dueño puede
   eliminar un grupo o proyecto completo y decidir con quién se comparte.
 - Cualquiera puede salirse de lo que le compartieron (**Compartir → Salir**).
+- En un proyecto compartido se ven los nombres de quienes lo comparten.
+- Una tarea se puede **asignar a varias personas** del proyecto; cada una la ve
+  en **👤 Asignadas a mí**.
+- **Ocultar:** una tarea (en su ventana) o un depósito completo (menú ⋯) se
+  puede ocultar a ciertas personas. Lo controla el servidor: esas tareas no
+  llegan a sus dispositivos. Los depósitos los oculta solo el dueño del
+  proyecto; una tarea, el dueño del proyecto o quien la creó.
 
 ## Archivos
 

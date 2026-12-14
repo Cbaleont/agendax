@@ -174,6 +174,10 @@ const q = {
     SELECT 'project', id FROM vp UNION ALL
     SELECT 'task', id FROM vt`),
   usernames: db.prepare('SELECT id, username FROM users'),
+  liveTasks: db.prepare("SELECT id, owner_id, parent_id, data FROM items WHERE kind = 'task' AND deleted = 0"),
+  othersItems: db.prepare('SELECT id, owner_id, parent_id, data FROM items WHERE kind = ? AND owner_id <> ? AND deleted = 0'),
+  groupShares: db.prepare(`SELECT u.username FROM shares s JOIN users u ON u.id = s.user_id
+                           WHERE s.kind = 'group' AND s.id = ?`),
   userById: db.prepare('SELECT id, username, access_rev FROM users WHERE id = ?'),
   setAccessRev: db.prepare('UPDATE users SET access_rev = ? WHERE id = ?'),
   shareCounts: db.prepare('SELECT kind, id, COUNT(*) AS n FROM shares GROUP BY kind, id'),
@@ -326,8 +330,34 @@ app.post('/api/logout', (req, res) => {
 
 // ---------- Quién ve qué ----------
 const keyOf = (kind, id) => kind + ':' + id;
+const parseData = (row) => { try { return JSON.parse(row.data) || {}; } catch { return {}; } };
+const lower = (s) => String(s || '').toLowerCase();
+// ¿La lista "ocultar a" de una tarea o depósito incluye a esta persona?
+const hiddenFor = (list, name) => Array.isArray(list) && list.some((x) => lower(x) === name);
+
+// Lo que ve una persona. Además de quién lo compartió, el dueño de un proyecto
+// puede ocultar tareas o depósitos completos a personas concretas: esas tareas
+// no salen del servidor hacia esa persona.
+// Devuelve { set: claves visibles, hiddenBuckets: Map(proyecto → Set(depósitos ocultos)) }
 function visibleSet(userId) {
-  return new Set(q.visible.all({ u: userId }).map((r) => keyOf(r.kind, r.id)));
+  const set = new Set(q.visible.all({ u: userId }).map((r) => keyOf(r.kind, r.id)));
+  const name = lower(q.userById.get(userId)?.username);
+  const hiddenBuckets = new Map();
+  for (const row of q.othersItems.all('project', userId)) {
+    if (!set.has(keyOf('project', row.id))) continue;
+    const hidden = (parseData(row).buckets || []).filter((b) => hiddenFor(b?.hiddenFrom, name)).map((b) => b.id);
+    if (hidden.length) hiddenBuckets.set(row.id, new Set(hidden));
+  }
+  // Tareas: las de un depósito oculto no se ven (aunque las haya creado esa persona);
+  // una tarea oculta a alguien se le oculta salvo que la haya creado él
+  for (const row of q.liveTasks.all()) {
+    const key = keyOf('task', row.id);
+    if (!set.has(key)) continue;
+    const t = parseData(row);
+    if (hiddenBuckets.get(row.parent_id)?.has(t.bucketId) ||
+        (row.owner_id !== userId && hiddenFor(t.hiddenFrom, name))) set.delete(key);
+  }
+  return { set, hiddenBuckets, has: (k) => set.has(k) };
 }
 // El grupo de un proyecto o el proyecto de una tarea (lo dice la propia pieza)
 function parentOf(kind, data) {
@@ -339,17 +369,69 @@ const itemName = (row) => {
 };
 const KIND_LABEL = { group: 'el grupo', project: 'el proyecto', task: 'la tarea' };
 
+// Un proyecto se entrega sin los depósitos ocultos para esa persona
+function withoutHidden(r, hiddenBuckets) {
+  const d = JSON.parse(r.data);
+  const hidden = r.kind === 'project' && hiddenBuckets.get(r.id);
+  if (hidden && Array.isArray(d.buckets)) d.buckets = d.buckets.filter((b) => !hidden.has(b.id));
+  return d;
+}
+
 // Arma la respuesta de sync: cada pieza con su dueño y si está compartida
-function present(rows, userId) {
+function present(rows, userId, hiddenBuckets = new Map()) {
   const names = new Map(q.usernames.all().map((u) => [u.id, u.username]));
   const counts = new Map(q.shareCounts.all().map((r) => [keyOf(r.kind, r.id), r.n]));
   return rows.map((r) => ({
     kind: r.kind, id: r.id, deleted: !!r.deleted,
-    data: r.deleted ? null : JSON.parse(r.data),
+    data: r.deleted ? null : withoutHidden(r, hiddenBuckets),
     mine: r.owner_id === userId,
     owner: names.get(r.owner_id) || '',
     shared: counts.get(keyOf(r.kind, r.id)) || 0,
   }));
+}
+
+// Reglas de "ocultar a":
+//  - Solo el dueño del proyecto decide qué depósitos se ocultan.
+//  - Una tarea la puede ocultar el dueño del proyecto o quien creó la tarea.
+//  - Si alguien que no ve un depósito edita el proyecto, ese depósito se conserva.
+// Devuelve los datos ya corregidos y si cambió a quién se oculta algo.
+const hiddenKey = (list) => JSON.stringify((Array.isArray(list) ? list : []).map(lower).sort());
+function protectHidden(kind, row, data, userId) {
+  const old = parseData(row);
+  if (kind === 'project') {
+    const oldBuckets = Array.isArray(old.buckets) ? old.buckets : [];
+    let buckets = Array.isArray(data.buckets) ? data.buckets : [];
+    const before = JSON.stringify(oldBuckets.map((b) => [b.id, hiddenKey(b.hiddenFrom)]));
+    if (row.owner_id !== userId) {
+      const name = lower(q.userById.get(userId)?.username);
+      const oldById = new Map(oldBuckets.map((b) => [b.id, b]));
+      buckets = buckets.map((b) => {
+        const { hiddenFrom, ...rest } = b || {};
+        const prev = oldById.get(b?.id);
+        return prev?.hiddenFrom?.length ? { ...rest, hiddenFrom: prev.hiddenFrom } : rest;
+      });
+      // Los depósitos que esta persona no ve vuelven a su lugar
+      oldBuckets.forEach((b, i) => {
+        if (hiddenFor(b.hiddenFrom, name) && !buckets.some((x) => x.id === b.id)) buckets.splice(Math.min(i, buckets.length), 0, b);
+      });
+      data.buckets = buckets;
+    }
+    const after = JSON.stringify((data.buckets || []).map((b) => [b.id, hiddenKey(b.hiddenFrom)]));
+    return { data, changed: before !== after };
+  }
+  if (kind === 'task') {
+    const changedHide = hiddenKey(old.hiddenFrom) !== hiddenKey(data.hiddenFrom);
+    const bucketMoved = old.bucketId !== data.bucketId;
+    if (changedHide && row.owner_id !== userId) {
+      const project = data.projectId ? q.item.get('project', data.projectId) : null;
+      if (!project || project.owner_id !== userId) {
+        if (old.hiddenFrom?.length) data.hiddenFrom = old.hiddenFrom; else delete data.hiddenFrom;
+        return { data, changed: bucketMoved };
+      }
+    }
+    return { data, changed: changedHide || bucketMoved };
+  }
+  return { data, changed: false };
 }
 
 // Sincronizar: recibe los cambios del dispositivo y devuelve lo que cambió
@@ -392,13 +474,19 @@ app.post('/api/sync', needUser, (req, res) => {
       }
       // Solo el dueño borra un grupo o un proyecto completo
       if (c.deleted && c.kind !== 'task' && row.owner_id !== u && !row.deleted) {
-        refused.push(...present([row], u));
+        refused.push(...present([row], u, canSee.hiddenBuckets));
         continue;
       }
       const parent = c.deleted ? row.parent_id : c.parent;
       if (parent !== row.parent_id) moved = true;
+      let data = c.deleted ? row.data : c.data;
+      if (!c.deleted && !row.deleted) {
+        const fixed = protectHidden(c.kind, row, JSON.parse(c.data), u);
+        data = JSON.stringify(fixed.data);
+        if (fixed.changed) moved = true;     // cambió a quién se oculta algo
+      }
       const { v: rev } = q.nextRev.get();
-      q.updateItem.run(parent, c.deleted ? row.data : c.data, c.deleted ? 1 : 0, rev, now, c.kind, c.id);
+      q.updateItem.run(parent, data, c.deleted ? 1 : 0, rev, now, c.kind, c.id);
     }
     // Si algo cambió de lugar, cambia quién lo ve: todos vuelven a pedir la lista completa
     if (moved) q.setEpoch.run(q.currentRev.get().v);
@@ -409,7 +497,7 @@ app.post('/api/sync', needUser, (req, res) => {
     const rows = q.changedSince.all(full ? 0 : since).filter((r) => canSeeNow.has(keyOf(r.kind, r.id)));
     const { v: rev } = q.currentRev.get();
     db.exec('COMMIT');
-    res.json({ rev, full, items: [...present(rows, u), ...refused] });
+    res.json({ rev, full, items: [...present(rows, u, canSeeNow.hiddenBuckets), ...refused] });
   } catch (err) {
     db.exec('ROLLBACK');
     console.error('sync:', err);
@@ -459,6 +547,19 @@ app.post('/api/compartir/miembros', needUser, (req, res) => {
   const row = readTarget(req, res);
   if (!row) return;
   res.json({ ...membersOf(row), mine: row.owner_id === req.user.id });
+});
+
+// Todas las personas que ven un proyecto (para asignar tareas y para ocultar)
+app.post('/api/compartir/personas', needUser, (req, res) => {
+  const row = readTarget(req, res);
+  if (!row) return;
+  if (row.kind !== 'project') return res.status(400).json({ error: 'Solo para proyectos.' });
+  const { owner, members } = membersOf(row);
+  const fromGroup = row.parent_id ? q.groupShares.all(row.parent_id).map((m) => m.username) : [];
+  const groupRow = row.parent_id ? q.item.get('group', row.parent_id) : null;
+  const groupOwner = groupRow ? q.userById.get(groupRow.owner_id)?.username : null;
+  const people = [...new Set([owner, groupOwner, ...members, ...fromGroup].filter(Boolean))];
+  res.json({ owner, people, mine: row.owner_id === req.user.id });
 });
 
 app.post('/api/compartir', needUser, authLimit2(), (req, res) => {

@@ -145,7 +145,7 @@ function sanitizeData(d) {
     .map((p) => {
       const buckets = (Array.isArray(p.buckets) ? p.buckets : [])
         .filter((b) => b && typeof b.id === 'string' && typeof b.name === 'string')
-        .map((b) => ({ id: b.id, name: b.name.slice(0, 60) }));
+        .map((b) => ({ id: b.id, name: b.name.slice(0, 60), ...namesField('hiddenFrom', b.hiddenFrom) }));
       // Todo proyecto necesita al menos un depósito (los proyectos antiguos no tenían)
       if (!buckets.length) buckets.push(newBucket(DEFAULT_BUCKET_NAME));
       // Si el grupo no está aquí (por ejemplo, es de otra persona), se guarda igual:
@@ -175,6 +175,8 @@ function sanitizeData(d) {
       repeat: sanitizeRepeat(t.repeat),
       spawnedId: typeof t.spawnedId === 'string' ? t.spawnedId : null,
       steps: sanitizeSteps(t.steps),
+      ...namesField('assignees', t.assignees),
+      ...namesField('hiddenFrom', t.hiddenFrom),
     }));
   // Cada tarea debe estar en un depósito válido de su proyecto (si no, va al primero)
   for (const t of tasks) {
@@ -183,6 +185,13 @@ function sanitizeData(d) {
     t.bucketId = buckets.some((b) => b.id === t.bucketId) ? t.bucketId : (buckets[0]?.id || '');
   }
   return { groups, projects, tasks };
+}
+
+// Lista de usuarios (asignados, o a quién se oculta). Si está vacía no se guarda.
+function namesField(key, list) {
+  if (!Array.isArray(list)) return {};
+  const names = [...new Set(list.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim().slice(0, 40)))].slice(0, 50);
+  return names.length ? { [key]: names } : {};
 }
 
 // Revisa la lista de pasos de una tarea
@@ -382,12 +391,39 @@ const sharedMark = (kind, id) => isShared(kind, id)
   ? h('span', { class: 'shared-mark', title: isMine(kind, id) ? 'Lo compartiste con otras personas' : 'Compartido contigo por ' + ownerOf(kind, id) }, '👥')
   : null;
 
+// Personas de cada proyecto (para mostrar nombres, asignar y ocultar). Se piden al servidor.
+const myName = () => (typeof syncState !== 'undefined' && syncState?.user) || '';
+const sameName = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+const hasName = (list, name) => Array.isArray(list) && list.some((x) => sameName(x, name));
+const projectPeople = {};          // id → { owner, people, mine, at }
+const peopleOf = (projectId) => projectPeople[projectId]?.people || [];
+function loadPeople(projectId, force = false) {
+  if (!myName() || !projectId || typeof api !== 'function') return Promise.resolve(null);
+  const c = projectPeople[projectId];
+  if (c?.loading) return c.loading;
+  if (!force && c && Date.now() - c.at < 60_000) return Promise.resolve(c);
+  const loading = api('compartir/personas', { kind: 'project', id: projectId })
+    .then((r) => {
+      const before = JSON.stringify(projectPeople[projectId]?.people);
+      projectPeople[projectId] = { ...r, at: Date.now() };
+      if (JSON.stringify(r.people) !== before) render();
+      return projectPeople[projectId];
+    })
+    .catch(() => { projectPeople[projectId] = { owner: '', people: [], mine: true, at: Date.now() }; return null; });
+  projectPeople[projectId] = { ...(c || { people: [] }), loading };
+  return loading;
+}
+// ¿Puedo decidir qué se oculta en este proyecto? (solo su dueño)
+const ownsProject = (p) => !!p && isMine('project', p.id);
+const nameList = (list) => list.map((n) => (sameName(n, myName()) ? 'tú' : n)).join(', ');
+
 // El grupo de un proyecto, si está en este dispositivo ('' = sin grupo)
 const groupOf = (p) => (p.groupId && groupById(p.groupId) ? p.groupId : '');
 const projectsOfGroup = (groupId) => data.projects.filter((p) => groupOf(p) === groupId);
 // Proyectos en el orden del menú: primero los de cada grupo, al final los que no tienen grupo
 const projectsInMenuOrder = () => [...data.groups.flatMap((g) => projectsOfGroup(g.id)), ...projectsOfGroup('')];
 const pending = () => data.tasks.filter((t) => !t.done);
+const assignedToMe = () => (myName() ? pending().filter((t) => hasName(t.assignees, myName())) : []);
 const bucketsOf = (projectId) => projectById(projectId)?.buckets || [];
 const bucketById = (projectId, bucketId) => bucketsOf(projectId).find((b) => b.id === bucketId);
 
@@ -438,6 +474,7 @@ function addTask(fields) {
     reminder: null, reminderSent: false, snoozeUntil: null, steps: [], ...fields,
   };
   task.bucketId = validBucketId(task.projectId, task.bucketId);
+  dropEmptyLists(task);
   // Como en Planner, la tarea nueva aparece arriba de su depósito
   const orders = bucketTasks(task.projectId, task.bucketId).map((t) => t.order);
   task.order = orders.length ? Math.min(...orders) - 1 : 0;
@@ -451,6 +488,7 @@ function updateTask(id, fields) {
   if (!task) return;
   Object.assign(task, fields);
   task.bucketId = validBucketId(task.projectId, task.bucketId);
+  dropEmptyLists(task);
   saveData();
   render();
 }
@@ -648,6 +686,9 @@ function renderSidebar() {
   setCount('#count-today', todayTasks().length);
   setCount('#count-upcoming', upcomingTasks().length);
   setCount('#count-all', pending().length);
+  const mineCount = assignedToMe().length;
+  setCount('#count-mine', mineCount);
+  $('#nav-mine').hidden = !mineCount && currentView !== 'mine';
 
   const projectButton = (p, nested) => {
     const n = pending().filter((t) => t.projectId === p.id).length;
@@ -701,6 +742,7 @@ function renderHeader() {
     case 'upcoming': title = 'Próximos 7 días'; subtitle = `${friendlyDate(t)} – ${friendlyDate(addDays(t, 7))}`; break;
     case 'agenda': title = 'Agenda'; subtitle = 'Toca un día para ver sus tareas'; break;
     case 'all': title = 'Todas las tareas'; subtitle = `${pending().length} pendientes`; break;
+    case 'mine': title = 'Asignadas a mí'; subtitle = `${assignedToMe().length} pendientes`; break;
     case 'done': title = 'Completadas'; subtitle = `${data.tasks.length - pending().length} tareas terminadas`; break;
     default: if (currentView.startsWith('group:')) {
       const g = groupById(currentView.slice(6));
@@ -739,7 +781,10 @@ function taskItem(task) {
         p && !currentView.startsWith('project:') ? h('span', { class: 'chip' }, folderIcon(p.color),
           p.name + (p.buckets.length > 1 ? ' › ' + (bucketById(p.id, task.bucketId)?.name || '') : '')) : null,
         task.priority < 3 ? h('span', { class: 'chip' }, PRIORITY_LABEL[task.priority]) : null,
-        isMine('task', task.id) ? null : h('span', { class: 'chip shared-chip', title: 'Creada por ' + ownerOf('task', task.id) }, '👤 ' + ownerOf('task', task.id)),
+        task.assignees ? h('span', { class: 'chip assign-chip' + (hasName(task.assignees, myName()) ? ' to-me' : ''), title: 'Asignada a' },
+          '👤 ' + nameList(task.assignees)) : null,
+        isMine('task', task.id) ? null : h('span', { class: 'chip shared-chip', title: 'Creada por ' + ownerOf('task', task.id) }, '✍️ ' + ownerOf('task', task.id)),
+        task.hiddenFrom ? h('span', { class: 'chip hidden-chip', title: 'Estas personas no ven esta tarea' }, '🙈 Oculta a ' + nameList(task.hiddenFrom)) : null,
         isMine('task', task.id) && itemMeta('task', task.id)?.shared ? h('span', { class: 'chip shared-chip' }, '👥 Compartida') : null,
         stepsChip(task),
         task.repeat && !task.done ? h('span', { class: 'chip', title: describeRepeat(task.repeat) },
@@ -790,6 +835,18 @@ function emptyState(icon, text) {
   return h('div', { class: 'empty' }, h('div', { class: 'big' }, icon), h('div', null, text));
 }
 
+// "Compartido con": los nombres de las personas que ven el proyecto
+function peopleBar(p) {
+  loadPeople(p.id);
+  const info = projectPeople[p.id];
+  const others = (info?.people || []).filter((n) => !sameName(n, myName()));
+  if (!others.length) return null;
+  return h('div', { class: 'people-bar' },
+    h('span', { class: 'muted' }, '👥 Compartido con'),
+    ...(info.people || []).map((n) => h('span', { class: 'person' + (sameName(n, info.owner) ? ' owner' : '') },
+      (sameName(n, info.owner) ? '👑 ' : '') + (sameName(n, myName()) ? n + ' (tú)' : n))));
+}
+
 function renderContent() {
   const nodes = [];
   const t = todayStr();
@@ -822,6 +879,15 @@ function renderContent() {
     if (sharedOrphan.length) nodes.push(group('Compartidas contigo', sharedOrphan));
     if (ownOrphan.length) nodes.push(group('Sin proyecto', ownOrphan));
     if (!nodes.length) nodes.push(emptyState('✨', 'No tienes tareas pendientes.'));
+
+  } else if (currentView === 'mine') {
+    for (const p of projectsInMenuOrder()) {
+      const tasks = sortTasks(assignedToMe().filter((x) => x.projectId === p.id));
+      if (tasks.length) nodes.push(group(p.name, tasks, { color: p.color }));
+    }
+    const rest = sortTasks(assignedToMe().filter((x) => !projectById(x.projectId)));
+    if (rest.length) nodes.push(group('Otras', rest));
+    if (!nodes.length) nodes.push(emptyState('🙌', 'No tienes tareas asignadas.'));
 
   } else if (currentView === 'done') {
     const done = data.tasks.filter((x) => x.done).sort((a, b) => (b.completedAt || 0) - (a.completedAt || 0));
@@ -880,6 +946,8 @@ function renderContent() {
         layoutBtn('board', '🗂️ Tablero'), layoutBtn('list', '☰ Lista')),
       h('button', { class: 'btn small', onclick: () => openProjectDialog(id) }, '✏️ Editar proyecto'),
       h('button', { class: 'btn small', onclick: () => openShareDialog('project', id) }, '👥 Compartir')));
+    const people = peopleBar(p);
+    if (people) nodes.push(people);
 
     if (projectLayout === 'board') {
       nodes.push(renderBoard(p));
@@ -966,10 +1034,14 @@ function bucketColumn(p, b, index) {
       menuItem('✏️ Cambiar nombre', () => { renamingBucket = b.id; render(); }),
       menuItem('← Mover a la izquierda', () => moveBucket(p.id, b.id, -1), { disabled: index === 0 }),
       menuItem('→ Mover a la derecha', () => moveBucket(p.id, b.id, 1), { disabled: index === last }),
+      ownsProject(p) && peopleOf(p.id).length > 1
+        ? menuItem('🙈 Ocultar a…', () => openHideBucketDialog(p.id, b.id)) : null,
       menuItem('🗑️ Eliminar depósito', () => deleteBucket(p.id, b.id), { danger: true, disabled: last === 0 })));
 
   const header = h('div', { class: 'bucket-header' },
-    title, h('span', { class: 'bucket-count' }, String(open.length)), menu);
+    title,
+    b.hiddenFrom ? h('span', { class: 'bucket-hidden', title: 'Oculto a ' + nameList(b.hiddenFrom) }, '🙈') : null,
+    h('span', { class: 'bucket-count' }, String(open.length)), menu);
 
   // "Agregar tarea" arriba de la columna, como en Planner
   const adder = addingTaskInBucket === b.id
@@ -1288,6 +1360,10 @@ function openTaskDialog(id, defaults = {}) {
   updateReminderHint();
   loadRepeatIntoForm(values.repeat || null, values.date);
   dialogSteps = (values.steps || []).map((s) => ({ ...s }));
+  dialogAssignees = [...(values.assignees || [])];
+  dialogHidden = [...(values.hiddenFrom || [])];
+  renderPeopleFields(select.value);
+  loadPeople(select.value).then(() => { if (taskDialog.open) renderPeopleFields(taskForm.elements.projectId.value); });
   $('#step-new').value = '';
   renderStepsEditor();
   $('#btn-delete-task').hidden = !task;
@@ -1319,6 +1395,8 @@ taskForm.addEventListener('submit', (e) => {
   }
   addStepFromInput();  // si dejaste un paso escrito sin presionar Enter, también se guarda
   fields.steps = sanitizeSteps(dialogSteps);
+  fields.assignees = dialogAssignees;
+  fields.hiddenFrom = dialogHidden;
   if (fields.reminder !== null && !fields.date) {
     alert('Para usar un recordatorio, elige primero una fecha.');
     f.date.focus();
@@ -1356,6 +1434,61 @@ taskForm.addEventListener('submit', (e) => {
   if (fields.reminder !== null) requestNotificationPermission();
   checkReminders();
 });
+
+// ---------- Ocultar un depósito completo ----------
+let hidingBucket = null;           // { projectId, bucketId, names }
+function openHideBucketDialog(projectId, bucketId) {
+  const p = projectById(projectId);
+  const b = bucketById(projectId, bucketId);
+  if (!p || !b) return;
+  const info = projectPeople[projectId];
+  const names = (info?.people || []).filter((n) => !sameName(n, myName()) && !sameName(n, info?.owner));
+  hidingBucket = { projectId, bucketId, names: [...(b.hiddenFrom || [])] };
+  $('#hide-title').textContent = `Ocultar el depósito «${b.name}»`;
+  personChecks($('#hide-bucket-checks'), names, hidingBucket.names,
+    (n, on) => { hidingBucket.names = toggleName(hidingBucket.names, n, on); });
+  $('#hide-dialog').showModal();
+}
+$('#hide-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const b = hidingBucket && bucketById(hidingBucket.projectId, hidingBucket.bucketId);
+  if (b) {
+    if (hidingBucket.names.length) b.hiddenFrom = hidingBucket.names; else delete b.hiddenFrom;
+    saveData();
+    render();
+  }
+  $('#hide-dialog').close();
+});
+
+// ---------- Asignar y ocultar (proyectos compartidos) ----------
+let dialogAssignees = [];
+let dialogHidden = [];
+const dropEmptyLists = (t) => { for (const k of ['assignees', 'hiddenFrom']) if (!t[k]?.length) delete t[k]; };
+
+function personChecks(container, names, selected, onChange) {
+  container.replaceChildren(...names.map((n) => {
+    const box = h('input', { type: 'checkbox' });
+    box.checked = hasName(selected, n);
+    box.addEventListener('change', () => onChange(n, box.checked));
+    return h('label', { class: 'person-check' }, box, h('span', null, sameName(n, myName()) ? n + ' (tú)' : n));
+  }));
+}
+const toggleName = (list, n, on) => (on ? [...list.filter((x) => !sameName(x, n)), n] : list.filter((x) => !sameName(x, n)));
+
+function renderPeopleFields(projectId) {
+  const info = projectPeople[projectId];
+  const people = info?.people || [];
+  const shared = people.length > 1;
+  $('#assign-field').hidden = !shared;
+  if (shared) personChecks($('#assign-checks'), people, dialogAssignees, (n, on) => { dialogAssignees = toggleName(dialogAssignees, n, on); });
+  // Ocultar: lo decide el dueño del proyecto o quien creó la tarea. Al dueño y al creador no se les oculta.
+  const task = editingTaskId ? data.tasks.find((t) => t.id === editingTaskId) : null;
+  const creator = task ? (isMine('task', task.id) ? myName() : ownerOf('task', task.id)) : myName();
+  const canHide = shared && (ownsProject(projectById(projectId)) || sameName(creator, myName()));
+  const hideable = people.filter((n) => !sameName(n, myName()) && !sameName(n, info?.owner) && !sameName(n, creator));
+  $('#hide-field').hidden = !canHide || !hideable.length;
+  if (canHide) personChecks($('#hide-checks'), hideable, dialogHidden, (n, on) => { dialogHidden = toggleName(dialogHidden, n, on); });
+}
 
 // ---------- Pasos dentro de la ventana de tarea ----------
 // Se editan en una copia (dialogSteps) y solo se guardan al tocar "Guardar"
@@ -1416,7 +1549,11 @@ function fillBucketSelect(projectId, selected) {
   select.value = validBucketId(projectId, selected);
   $('#bucket-field').hidden = !buckets.length;
 }
-taskForm.elements.projectId.addEventListener('change', (e) => fillBucketSelect(e.target.value, ''));
+taskForm.elements.projectId.addEventListener('change', (e) => {
+  fillBucketSelect(e.target.value, '');
+  renderPeopleFields(e.target.value);
+  loadPeople(e.target.value).then(() => renderPeopleFields(taskForm.elements.projectId.value));
+});
 
 /* ---------- Repetir: controles de la ventana ---------- */
 

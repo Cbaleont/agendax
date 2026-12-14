@@ -31,6 +31,7 @@
         <button data-view="upcoming"><span class="ico">📆</span><span class="label">Próximos 7 días</span><span class="count" id="count-upcoming"></span></button>
         <button data-view="agenda"><span class="ico">🗓️</span><span class="label">Agenda</span></button>
         <button data-view="all"><span class="ico"><img class="ui-icon" src="icons/ui/tarea.svg" alt=""></span><span class="label">Todas las tareas</span><span class="count" id="count-all"></span></button>
+        <button data-view="mine" id="nav-mine" hidden><span class="ico">👤</span><span class="label">Asignadas a mí</span><span class="count" id="count-mine"></span></button>
         <button data-view="done"><span class="ico">✅</span><span class="label">Completadas</span></button>
       </nav>
 
@@ -93,6 +94,20 @@
         <span class="spacer"></span>
         <button type="button" class="btn" data-close>Cancelar</button>
         <button type="submit" class="btn primary" id="login-submit">Entrar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- VENTANA: ocultar un depósito a ciertas personas -->
+  <dialog id="hide-dialog">
+    <form id="hide-form">
+      <h2 id="hide-title">Ocultar depósito</h2>
+      <p class="hint">Las personas marcadas no verán este depósito ni ninguna de sus tareas.</p>
+      <div class="people-checks" id="hide-bucket-checks"></div>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button type="button" class="btn" data-close>Cancelar</button>
+        <button type="submit" class="btn primary">Guardar</button>
       </div>
     </form>
   </dialog>
@@ -188,6 +203,15 @@
           <select name="bucketId"></select>
         </label>
       </div>
+      <fieldset class="people-field" id="assign-field" hidden>
+        <legend>👤 Asignar a</legend>
+        <div class="people-checks" id="assign-checks"></div>
+      </fieldset>
+      <fieldset class="people-field" id="hide-field" hidden>
+        <legend>🙈 Ocultar a</legend>
+        <div class="people-checks" id="hide-checks"></div>
+        <small class="hint">Las personas marcadas no verán esta tarea en sus dispositivos.</small>
+      </fieldset>
       <div class="row">
         <label>Fecha
           <input type="date" name="date">
