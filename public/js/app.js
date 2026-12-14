@@ -748,7 +748,7 @@ function renderHeader() {
   switch (currentView) {
     case 'today': title = 'Hoy'; subtitle = capitalize(fmtLong.format(new Date())); break;
     case 'upcoming': title = 'Próximos 7 días'; subtitle = `${friendlyDate(t)} – ${friendlyDate(addDays(t, 7))}`; break;
-    case 'agenda': title = 'Agenda'; subtitle = 'Toca un día para ver sus tareas'; break;
+    case 'agenda': title = 'Agenda'; subtitle = { month: 'Toca un día para verlo en detalle', week: 'Toca un día para verlo por horas', day: 'Tus tareas por hora' }[agendaMode]; break;
     case 'all': title = 'Todas las tareas'; subtitle = `${pending().length} pendientes`; break;
     case 'admin': title = 'Panel de cuentas'; subtitle = 'Cómo crece AgendaX (solo lo ves tú)'; break;
     case 'mine': title = 'Asignadas a mí'; subtitle = `${assignedToMe().length} pendientes`; break;
@@ -1293,90 +1293,220 @@ document.addEventListener('click', (e) => {
   document.querySelectorAll('.bucket-menu[open]').forEach((m) => { if (!m.contains(e.target)) m.open = false; });
 });
 
-function renderAgenda() {
-  const y = calMonth.getFullYear(), m = calMonth.getMonth();
-  const t = todayStr();
+/* ---------- Agenda: Mes · Semana · Día ---------- */
+const AGENDA_KEY = 'agendax-agenda-modo';
+let agendaMode = ['month', 'week', 'day'].includes(localStorage.getItem(AGENDA_KEY)) ? localStorage.getItem(AGENDA_KEY) : 'month';
+const fmtWeekDay = new Intl.DateTimeFormat('es', { weekday: 'short' });
+const fmtDayMonth = new Intl.DateTimeFormat('es', { day: 'numeric', month: 'short' });
+const WEEKDAY_SHORT = ['Lu', 'Ma', 'Mi', 'Ju', 'Vi', 'Sá', 'Do'];
 
-  // La semana empieza en lunes; el calendario muestra 6 semanas (42 días)
-  const offset = (new Date(y, m, 1).getDay() + 6) % 7;
-  const gridEnd = toDateStr(new Date(y, m, 1 - offset + 41));
+function setAgendaMode(mode) {
+  agendaMode = mode;
+  localStorage.setItem(AGENDA_KEY, mode);
+  calMonth = startOfMonth(parseDate(selectedDay));
+  render();
+  contentEl.scrollTop = 0;
+}
 
-  // Agrupar tareas por fecha
+// Lunes de la semana de una fecha
+function weekStartOf(ds) {
+  const d = parseDate(ds);
+  return toDateStr(new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7)));
+}
+
+// Tareas por fecha, más las repeticiones futuras (aún no creadas) hasta "endStr"
+function agendaTasks(endStr) {
   const byDate = {};
   for (const task of data.tasks) {
     if (task.date) (byDate[task.date] ||= []).push(task);
   }
-
-  // Repeticiones futuras (aún no creadas) de las tareas que se repiten
   const ghostsByDate = {};
   for (const task of pending()) {
     if (!task.repeat || !task.date) continue;
-    for (const ds of upcomingOccurrences(task, gridEnd)) (ghostsByDate[ds] ||= []).push(task);
+    for (const ds of upcomingOccurrences(task, endStr)) (ghostsByDate[ds] ||= []).push(task);
   }
+  return { byDate, ghostsByDate };
+}
 
-  const header = h('div', { class: 'cal-header' },
-    h('button', { class: 'icon-btn', 'aria-label': 'Mes anterior', onclick: () => moveMonth(-1) }, '‹'),
-    h('h2', null, capitalize(fmtMonth.format(calMonth))),
-    h('button', { class: 'btn small', onclick: goToToday }, 'Hoy'),
-    h('button', { class: 'icon-btn', 'aria-label': 'Mes siguiente', onclick: () => moveMonth(1) }, '›'));
+// Las tareas de un día: las reales y las repeticiones futuras, en orden de hora
+function tasksOfDay(all, ds) {
+  const real = (all.byDate[ds] || []).map((task) => ({ task, ghost: false }));
+  const ghosts = (all.ghostsByDate[ds] || []).map((task) => ({ task, ghost: true }));
+  return [...real, ...ghosts].sort((a, b) =>
+    (a.task.time || '99').localeCompare(b.task.time || '99') ||
+    a.task.priority - b.task.priority || a.task.createdAt - b.task.createdAt);
+}
 
-  const grid = h('div', { class: 'cal-grid' },
-    ['Lu', 'Ma', 'Mi', 'Ju', 'Vi', 'Sá', 'Do'].map((d) => h('div', { class: 'cal-weekday' }, d)));
-
-  for (let i = 0; i < 42; i++) {
-    const date = new Date(y, m, 1 - offset + i);
-    const ds = toDateStr(date);
-    const real = sortTasks(byDate[ds] || []);
-    const ghosts = sortTasks(ghostsByDate[ds] || []);
-    const tasks = [...real, ...ghosts];
-    const cls = ['cal-day',
-      date.getMonth() !== m && 'other',
-      ds === t && 'today',
-      ds === selectedDay && 'selected'].filter(Boolean).join(' ');
-
-    const items = tasks.slice(0, 3).map((task, idx) => {
-      const ghost = idx >= real.length;
-      const el = h('div', { class: 'cal-item' + (task.done ? ' done' : '') + (ghost ? ' ghost' : '') },
-        (ghost ? '🔁 ' : '') + (task.time ? task.time + ' ' : '') + task.title);
-      el.style.borderLeftColor = projectById(task.projectId)?.color || '';
-      return el;
-    });
-    const dots = h('div', { class: 'cal-dots' },
-      tasks.slice(0, 4).map((task, idx) => {
-        const d = dot(projectById(task.projectId)?.color || '#999');
-        if (idx >= real.length) d.classList.add('ghost');
-        return d;
-      }));
-
-    grid.append(h('button', { class: cls, onclick: () => { selectedDay = ds; render(); } },
-      h('span', { class: 'cal-num' }, date.getDate()),
-      items,
-      tasks.length > 3 ? h('span', { class: 'cal-more' }, `+${tasks.length - 3} más`) : null,
-      dots));
-  }
-
-  const dayTasks = sortTasks(byDate[selectedDay] || []);
-  const dayGhosts = sortTasks(ghostsByDate[selectedDay] || []);
-  const ghostItem = (task) => h('li', { class: 'task ghost', title: 'Abrir la tarea actual de esta serie' },
+function ghostItem(task) {
+  return h('li', { class: 'task ghost', title: 'Abrir la tarea actual de esta serie' },
     h('span', { class: 'ghost-ico', 'aria-hidden': 'true' }, '🔁'),
     h('div', { class: 'task-body', onclick: () => openTaskDialog(task.id) },
       h('div', { class: 'task-title' }, task.title),
       h('div', { class: 'task-meta' },
         h('span', { class: 'chip' }, 'Se repetirá' + (task.time ? ' · ' + task.time : '')),
         h('span', { class: 'chip' }, describeRepeat(task.repeat)))));
-  const panel = h('div', { class: 'day-panel' },
-    h('div', { class: 'day-panel-header' },
-      h('h3', null, friendlyDate(selectedDay)),
-      h('button', { class: 'btn small', onclick: () => openTaskDialog(null, { date: selectedDay }) }, '＋ Agregar')),
-    dayTasks.length || dayGhosts.length
-      ? h('ul', { class: 'task-list' }, dayTasks.map(taskItem), dayGhosts.map(ghostItem))
-      : h('p', { class: 'chip' }, 'Sin tareas este día'));
-
-  return [header, grid, panel];
 }
 
-function moveMonth(n) {
-  calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + n, 1);
+// Tarjeta pequeña de una tarea (para Semana y Día)
+function agendaChip({ task, ghost }, showTime = true) {
+  const project = projectById(task.projectId);
+  const el = h('div', {
+    class: 'ag-item' + (task.done ? ' done' : '') + (ghost ? ' ghost' : ''),
+    title: ghost ? 'Repetición futura: abre la tarea actual de la serie' : task.title,
+    onclick: (e) => { e.stopPropagation(); openTaskDialog(task.id); },
+  },
+    ghost ? h('span', { class: 'ag-check ghost', 'aria-hidden': 'true' }, '🔁')
+      : h('button', {
+        type: 'button', class: 'ag-check' + (task.done ? ' on' : ''),
+        'aria-label': task.done ? 'Marcar como pendiente' : 'Marcar como hecha',
+        onclick: (e) => { e.stopPropagation(); toggleTask(task.id); },
+      }, task.done ? '✓' : ''),
+    h('span', { class: 'ag-text' },
+      showTime && task.time ? h('span', { class: 'ag-time' }, task.time) : null,
+      h('span', { class: 'ag-title' }, task.title),
+      project ? h('span', { class: 'ag-project' }, project.name) : null));
+  el.style.borderLeftColor = project?.color || '';
+  return el;
+}
+
+function agendaHeader() {
+  let title;
+  if (agendaMode === 'month') title = capitalize(fmtMonth.format(calMonth));
+  else if (agendaMode === 'week') {
+    const a = weekStartOf(selectedDay), b = addDays(a, 6);
+    title = `${fmtDayMonth.format(parseDate(a))} – ${fmtShort.format(parseDate(b))}`;
+  } else {
+    const full = capitalize(fmtLong.format(parseDate(selectedDay)));
+    const near = friendlyDate(selectedDay);
+    title = near === full ? full : `${near} · ${fmtLong.format(parseDate(selectedDay))}`;
+  }
+  const label = { month: 'Mes', week: 'Semana', day: 'Día' }[agendaMode];
+  const modeBtn = (value, text) => h('button', {
+    class: agendaMode === value ? 'active' : '', 'aria-pressed': String(agendaMode === value),
+    onclick: () => setAgendaMode(value),
+  }, text);
+  return h('div', { class: 'cal-top' },
+    h('div', { class: 'view-switch', role: 'group', 'aria-label': 'Forma de ver la agenda' },
+      modeBtn('month', 'Mes'), modeBtn('week', 'Semana'), modeBtn('day', 'Día')),
+    h('div', { class: 'cal-header' },
+      h('button', { class: 'icon-btn', 'aria-label': `${label} anterior`, onclick: () => moveAgenda(-1) }, '‹'),
+      h('h2', null, title),
+      h('button', { class: 'btn small', onclick: goToToday }, 'Hoy'),
+      h('button', { class: 'icon-btn', 'aria-label': `${label} siguiente`, onclick: () => moveAgenda(1) }, '›')));
+}
+
+function renderAgenda() {
+  const header = agendaHeader();
+  if (agendaMode === 'week') return [header, renderWeekView()];
+  if (agendaMode === 'day') return [header, renderDayView()];
+  return [header, renderMonthView()];
+}
+
+function renderMonthView() {
+  const y = calMonth.getFullYear(), m = calMonth.getMonth();
+  const t = todayStr();
+  // La semana empieza en lunes; el calendario muestra 6 semanas (42 días)
+  const offset = (new Date(y, m, 1).getDay() + 6) % 7;
+  const all = agendaTasks(toDateStr(new Date(y, m, 1 - offset + 41)));
+
+  const grid = h('div', { class: 'cal-grid' }, WEEKDAY_SHORT.map((d) => h('div', { class: 'cal-weekday' }, d)));
+  for (let i = 0; i < 42; i++) {
+    const date = new Date(y, m, 1 - offset + i);
+    const ds = toDateStr(date);
+    const tasks = tasksOfDay(all, ds);
+    const cls = ['cal-day', date.getMonth() !== m && 'other', ds === t && 'today', ds === selectedDay && 'selected']
+      .filter(Boolean).join(' ');
+    const items = tasks.slice(0, 3).map(({ task, ghost }) => {
+      const el = h('div', { class: 'cal-item' + (task.done ? ' done' : '') + (ghost ? ' ghost' : '') },
+        (ghost ? '🔁 ' : '') + (task.time ? task.time + ' ' : '') + task.title);
+      el.style.borderLeftColor = projectById(task.projectId)?.color || '';
+      return el;
+    });
+    const dots = h('div', { class: 'cal-dots' },
+      tasks.slice(0, 4).map(({ task, ghost }) => {
+        const d = dot(projectById(task.projectId)?.color || '#999');
+        if (ghost) d.classList.add('ghost');
+        return d;
+      }));
+    // Tocar un día lo abre en la vista Día
+    grid.append(h('button', { class: cls, 'aria-label': friendlyDate(ds), onclick: () => { selectedDay = ds; setAgendaMode('day'); } },
+      h('span', { class: 'cal-num' }, date.getDate()),
+      items,
+      tasks.length > 3 ? h('span', { class: 'cal-more' }, `+${tasks.length - 3} más`) : null,
+      dots));
+  }
+  return grid;
+}
+
+function renderWeekView() {
+  const first = weekStartOf(selectedDay);
+  const all = agendaTasks(addDays(first, 6));
+  const t = todayStr();
+  return h('div', { class: 'week-view' }, Array.from({ length: 7 }, (_, i) => {
+    const ds = addDays(first, i);
+    const tasks = tasksOfDay(all, ds);
+    const date = parseDate(ds);
+    return h('section', { class: 'wk-day' + (ds === t ? ' today' : '') + (ds < t ? ' past' : '') },
+      h('button', { class: 'wk-head', title: 'Ver este día', onclick: () => { selectedDay = ds; setAgendaMode('day'); } },
+        h('span', { class: 'wk-name' }, WEEKDAY_SHORT[i]),
+        h('span', { class: 'wk-num' }, date.getDate()),
+        h('span', { class: 'wk-count' }, tasks.length ? String(tasks.length) : '')),
+      h('div', { class: 'wk-items' },
+        tasks.length ? tasks.map((x) => agendaChip(x)) : h('span', { class: 'wk-empty' }, 'Sin tareas'),
+        h('button', { class: 'wk-add', 'aria-label': `Agregar tarea el ${friendlyDate(ds)}`,
+          onclick: () => openTaskDialog(null, { date: ds }) }, '＋')));
+  }));
+}
+
+function renderDayView() {
+  const ds = selectedDay;
+  const all = agendaTasks(ds);
+  const tasks = tasksOfDay(all, ds);
+  const untimed = tasks.filter((x) => !x.task.time);
+  const timed = tasks.filter((x) => x.task.time);
+
+  const hourOf = (time) => Number(time.slice(0, 2));
+  const from = Math.min(6, ...timed.map((x) => hourOf(x.task.time)));
+  const to = Math.max(22, ...timed.map((x) => hourOf(x.task.time)));
+  const now = new Date();
+  const isToday = ds === todayStr();
+
+  const noTime = h('section', { class: 'day-untimed' },
+    h('div', { class: 'day-panel-header' },
+      h('h3', null, 'Sin hora'),
+      h('button', { class: 'btn small', onclick: () => openTaskDialog(null, { date: ds }) }, '＋ Agregar')),
+    untimed.length
+      ? h('ul', { class: 'task-list' }, untimed.map(({ task, ghost }) => (ghost ? ghostItem(task) : taskItem(task))))
+      : h('p', { class: 'muted small' }, 'Nada sin hora este día.'));
+
+  const rows = [];
+  for (let hr = from; hr <= to; hr++) {
+    const time = `${pad(hr)}:00`;
+    const here = timed.filter((x) => hourOf(x.task.time) === hr);
+    const slot = h('div', {
+      class: 'tl-slot', title: `Agregar una tarea a las ${time}`,
+      onclick: () => openTaskDialog(null, { date: ds, time }),
+    }, here.map((x) => agendaChip(x)));
+    if (isToday && now.getHours() === hr) {
+      const line = h('div', { class: 'tl-now', 'aria-label': 'Hora actual' });
+      line.style.top = `${(now.getMinutes() / 60) * 100}%`;
+      slot.append(line);
+    }
+    rows.push(h('div', { class: 'tl-row' + (isToday && hr < now.getHours() ? ' past' : '') },
+      h('div', { class: 'tl-hour' }, time), slot));
+  }
+  return h('div', { class: 'day-view' }, noTime,
+    h('section', { class: 'timeline', 'aria-label': 'Tareas por hora' }, rows),
+    h('p', { class: 'hint' }, 'Toca una hora libre para agregar una tarea a esa hora.'));
+}
+
+function moveAgenda(n) {
+  if (agendaMode === 'month') {
+    calMonth = new Date(calMonth.getFullYear(), calMonth.getMonth() + n, 1);
+  } else {
+    selectedDay = addDays(selectedDay, agendaMode === 'week' ? 7 * n : n);
+    calMonth = startOfMonth(parseDate(selectedDay));
+  }
   render();
 }
 
