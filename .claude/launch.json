@@ -3,15 +3,15 @@
   "configurations": [
     {
       "name": "agendax",
-      "runtimeExecutable": "python",
-      "runtimeArgs": ["-m", "http.server", "8080"],
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["server/index.js", "--port", "8080", "--db", "data/agendax.db"],
       "port": 8080,
       "autoPort": false
     },
     {
       "name": "agendax-pruebas",
-      "runtimeExecutable": "python",
-      "runtimeArgs": ["-m", "http.server", "8091"],
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["server/index.js", "--port", "8091", "--db", "data/pruebas.db"],
       "port": 8091,
       "autoPort": false
     }

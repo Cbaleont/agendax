@@ -4,48 +4,64 @@ Un producto de CODEX. App para organizar grupos, proyectos, tareas y agenda.
 Funciona en PC y celular (PWA). Antes se llamaba "Chronos": al abrirla por
 primera vez, los datos guardados con el nombre anterior se pasan solos a AgendaX.
 
-## Publicar en internet (GitHub Pages)
+## Cómo está armada
 
-La app no necesita compilarse: se publican los mismos archivos de esta carpeta
-que están guardados en Git. **Nunca** subas la carpeta completa a mano: tiene
-copias de seguridad con datos personales (`agendax-*.json`, `chronos-*.json`),
-que Git ignora a propósito.
+- `public/`: la pantalla (HTML, CSS, JS, íconos). Funciona sin internet.
+- `server/index.js`: el servidor (Node + Express + SQLite incluido en Node 24).
+  Entrega la pantalla, maneja las cuentas y sincroniza las tareas.
+- `data/`: la base de datos en tu PC (no se sube a Git).
 
-1. Repositorio en GitHub llamado `agendax`.
-2. `git push` de la rama `main`.
-3. En GitHub: Settings → Pages → Deploy from a branch → `main` / `(root)`.
-4. Queda en `https://<usuario>.github.io/agendax/`.
+## Abrirla en tu PC
 
-Los datos se guardan en el navegador de cada sitio: para pasar las tareas
-de la versión local a la de internet, usa **Exportar** en una e **Importar**
-(Combinar) en la otra.
+```
+npm install
+npm start
+```
+
+Luego abre http://localhost:8080 (usa siempre el puerto 8080: ahí están
+tus datos del navegador).
+
+## Publicada en Railway
+
+Railway la instala desde GitHub (`Cbaleont/agendax`, rama `main`) con
+`npm start`. Variables del servicio:
+
+| Variable | Valor |
+|---|---|
+| `NODE_ENV` | `production` |
+| `DB_PATH` | `/data/agendax.db` (volumen montado en `/data`) |
+| `REGISTRO_CODIGO` | opcional: código para que otras personas creen cuenta |
+
+Sin `REGISTRO_CODIGO`, solo se puede crear la **primera** cuenta (la tuya);
+después nadie más puede registrarse.
+
+## Cuentas y sincronización
+
+- Menú → **☁️ Entrar para sincronizar** → usuario y contraseña.
+- Cada grupo, proyecto y tarea se sube por separado: si cambias cosas
+  distintas en el PC y el celular, no se pierde ninguna.
+- Sin internet la app sigue funcionando; al volver la conexión se pone al día.
+- Contraseñas cifradas (bcrypt), sesión en cookie segura, máximo 10 intentos
+  de entrar cada 15 minutos.
 
 ## Archivos
 
-| Archivo | Para qué sirve |
+| Archivo (dentro de `public/`) | Para qué sirve |
 |---|---|
 | `index.html` | La estructura de la pantalla: menú, lista y ventanas |
 | `css/styles.css` | El diseño: colores, tamaños y la versión para celular |
 | `js/app.js` | La lógica: guardar tareas, dibujar las vistas, la agenda |
+| `js/sync.js` | Entrar con tu usuario y sincronizar con el servidor |
 | `manifest.json` | Hace que la app se pueda instalar con su nombre e ícono |
 | `sw.js` | Permite que la app abra sin internet |
 | `icons/icon.svg` | El logo oficial de AgendaX (dibujo) |
 | `icons/agendax-logo.png` | El logo en alta resolución |
 
-## Cómo abrirla en tu PC
-
-En una terminal, dentro de esta carpeta:
-
-```
-python -m http.server 8080
-```
-
-Luego abre http://localhost:8080 en el navegador.
-
 ## Dónde se guardan los datos
 
-En el navegador de cada dispositivo (localStorage). Usa
-**Exportar copia de seguridad** en el menú para guardar un respaldo.
+En el navegador de cada dispositivo (localStorage) y, si entraste con tu
+usuario, también en el servidor (Railway), que mantiene todos tus
+dispositivos iguales. **Exportar copia de seguridad** sigue disponible.
 
 ## Depósitos (tablero tipo Planner)
 

@@ -540,3 +540,11 @@ dialog .step-new { font-size: 14px; border-style: dashed; }
   .board { scroll-snap-type: x mandatory; gap: 10px; }
   .bucket, .add-bucket { flex-basis: 85vw; scroll-snap-align: start; }
 }
+
+/* ===== Cuenta y sincronización ===== */
+.sidebar-footer .sync-btn { font-weight: 600; color: var(--text); }
+.form-error { color: #dc2626; font-size: 14px; min-height: 1.2em; margin: 4px 0 0; }
+#login-form label { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; font-size: 14px; }
+#login-form label input { width: 100%; }
+#login-form .hint { margin-top: 0; }
+#login-dialog .link-btn { padding: 4px 0; }

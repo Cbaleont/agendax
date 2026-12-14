@@ -2,9 +2,9 @@
 // Estrategia "primero la red": si hay conexión usa la versión más nueva,
 // y si no la hay, usa la copia guardada.
 
-const CACHE = 'agendax-v4';
+const CACHE = 'agendax-v5';
 const ASSETS = [
-  './', 'index.html', 'css/styles.css', 'js/app.js', 'manifest.json',
+  './', 'index.html', 'css/styles.css', 'js/app.js', 'js/sync.js', 'manifest.json',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
 ];
 
@@ -20,9 +20,12 @@ self.addEventListener('activate', (e) => {
 });
 
 self.addEventListener('fetch', (e) => {
-  if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
+  const url = new URL(e.request.url);
+  if (e.request.method !== 'GET' || url.origin !== location.origin) return;
+  if (url.pathname.startsWith('/api/')) return;   // los datos de tu cuenta nunca se guardan en la copia
   e.respondWith(
-    fetch(e.request)
+    // no-cache: siempre pregunta al servidor si hay versión nueva (no usa una copia vieja del navegador)
+    fetch(e.request, { cache: 'no-cache' })
       .then((res) => {
         const copy = res.clone();
         caches.open(CACHE).then((c) => c.put(e.request, copy));

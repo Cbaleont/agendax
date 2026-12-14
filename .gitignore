@@ -19,3 +19,12 @@ desktop.ini
 # Secretos (para cuando conectemos Supabase)
 .env
 .env.*
+
+# Servidor
+node_modules/
+data/
+*.db
+*.db-*
+
+# Imágenes sueltas en la carpeta principal (el logo oficial está en public/icons)
+/*.png

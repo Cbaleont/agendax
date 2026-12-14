@@ -86,6 +86,7 @@ function loadData() {
 
 function saveData() {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  if (typeof syncSoon === 'function') syncSoon();   // sube el cambio a la nube (js/sync.js)
 }
 
 // Datos de ejemplo para la primera vez que se abre la app
@@ -1808,30 +1809,6 @@ $('#input-import').addEventListener('change', async (e) => {
   importData(imported);
 });
 
-// Enlace directo: http://localhost:8080/?importar=agendax-AAAA-MM-DD.json
-// importa una copia guardada en la carpeta del proyecto, sin buscar el archivo.
-// Solo funciona en tu PC (localhost): en internet las copias no se publican.
-async function handleImportLink() {
-  const params = new URLSearchParams(location.search);
-  const name = params.get('importar');
-  if (!name) return;
-  history.replaceState(null, '', location.pathname);
-  if (!['localhost', '127.0.0.1'].includes(location.hostname)) return;
-  if (!/^(agendax|chronos)-[\w-]+\.json$/.test(name)) {   // solo copias de AgendaX (o de Chronos) de esta carpeta
-    alert('Ese enlace no es una copia de seguridad de AgendaX.');
-    return;
-  }
-  try {
-    const res = await fetch(name, { cache: 'no-store' });
-    if (!res.ok) throw new Error('no encontrado');
-    const imported = sanitizeData(await res.json());
-    if (!imported) throw new Error('formato');
-    importData(imported);
-  } catch {
-    alert(`No se pudo abrir la copia «${name}». Revisa que el archivo esté en la carpeta del proyecto.`);
-  }
-}
-
 async function importData(imported) {
   const choice = await askImportMode(imported);
   if (choice === 'merge') {
@@ -1971,5 +1948,4 @@ saveData();
 render();
 renderNotificationButton();
 handleLaunchParams();
-handleImportLink();
 checkReminders();
