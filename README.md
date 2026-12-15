@@ -150,3 +150,11 @@ hace falta un servidor de notificaciones push (paso de sincronización).
 1. ~~Recordatorios con notificaciones~~ ✅
 2. Publicarla en internet para instalarla en el celular
 3. Sincronización entre dispositivos y avisos con la app cerrada (Supabase)
+
+## Filtro por persona
+
+- En proyectos y grupos (Tablero y Lista) y en la Agenda hay un selector **👤 Persona**:
+  Todos, Lo mío (asignado a mí o sin asignar y mío), Sin asignar, o una persona.
+- En un proyecto, la vista **👥 Por persona** muestra una columna por persona.
+- Se recuerda la elección (por separado para proyectos y Agenda) y se ve el aviso
+  "Mostrando: … · Quitar filtro".

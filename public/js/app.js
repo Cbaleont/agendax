@@ -46,7 +46,8 @@ let calMonth;
 let selectedDay;
 let editingTaskId = null;
 let editingProjectId = null;
-let projectLayout = (localStorage.getItem(LAYOUT_KEY) ?? localStorage.getItem(OLD_LAYOUT_KEY)) === 'list' ? 'list' : 'board';
+let projectLayout = ['list', 'people'].includes(localStorage.getItem(LAYOUT_KEY) ?? localStorage.getItem(OLD_LAYOUT_KEY))
+  ? (localStorage.getItem(LAYOUT_KEY) ?? localStorage.getItem(OLD_LAYOUT_KEY)) : 'board';
 let addingTaskInBucket = null;  // depósito donde está abierto el cuadro "Agregar tarea"
 let renamingBucket = null;      // depósito al que le estás cambiando el nombre
 let addingBucket = false;       // cuadro "Agregar nuevo depósito" abierto
@@ -1012,6 +1013,89 @@ function peopleBar(p) {
       (sameName(n, info.owner) ? '👑 ' : '') + displayName(n) + (sameName(n, myName()) ? ' (tú)' : ''))));
 }
 
+/* ---------- Filtro por persona (proyectos y Agenda) ---------- */
+// Valores: '' = todos, 'me' = lo mío, 'none' = sin asignar, o el usuario de una persona
+const PERSON_KEYS = { projects: 'agendax-persona-proyectos', agenda: 'agendax-persona-agenda' };
+const personFilter = {
+  projects: localStorage.getItem(PERSON_KEYS.projects) || '',
+  agenda: localStorage.getItem(PERSON_KEYS.agenda) || '',
+};
+function setPersonFilter(where, value) {
+  personFilter[where] = value;
+  localStorage.setItem(PERSON_KEYS[where], value);
+  render();
+}
+
+function matchesPerson(t, f) {
+  if (!f) return true;
+  if (isEvent(t)) {
+    if (f === 'me') return true;                              // tus eventos y los que te compartieron
+    if (f === 'none') return false;
+    return sameName(itemMeta('task', t.id)?.owner || '', f);  // eventos que creó esa persona
+  }
+  const assigned = Array.isArray(t.assignees) && t.assignees.length > 0;
+  if (f === 'me') return assigned ? hasName(t.assignees, myName()) : isMine('task', t.id);
+  if (f === 'none') return !assigned;
+  return hasName(t.assignees, f);
+}
+
+// Personas para el filtro: las de los proyectos compartidos y las que tienen tareas asignadas
+function knownPeople(tasks, projectIds = []) {
+  const names = new Map();
+  const add = (n) => { if (n && !sameName(n, myName()) && ![...names.keys()].some((k) => sameName(k, n))) names.set(n, displayName(n)); };
+  for (const id of projectIds) peopleOf(id).forEach(add);
+  for (const t of tasks) (t.assignees || []).forEach(add);
+  return [...names].sort((a, b) => a[1].localeCompare(b[1]));
+}
+
+const personLabel = (f) => (f === 'me' ? 'Lo mío' : f === 'none' ? 'Sin asignar' : displayName(f));
+
+function personSelect(where, people) {
+  const value = personFilter[where];
+  const sel = h('select', { class: 'person-select' + (value ? ' active' : ''), 'aria-label': 'Filtrar por persona' },
+    h('option', { value: '' }, '👤 Todos'),
+    h('option', { value: 'me' }, '🙋 Lo mío'),
+    h('option', { value: 'none' }, '⚪ Sin asignar'),
+    people.length ? h('optgroup', { label: 'Delegado a' }, people.map(([n, label]) => h('option', { value: n }, '👤 ' + label))) : null);
+  // Si la persona elegida ya no está en la lista, igual se muestra
+  if (value && !['me', 'none'].includes(value) && !people.some(([n]) => n === value)) sel.append(h('option', { value }, '👤 ' + displayName(value)));
+  sel.value = value;
+  sel.addEventListener('change', () => setPersonFilter(where, sel.value));
+  return sel;
+}
+
+function filterBanner(where) {
+  const f = personFilter[where];
+  if (!f) return null;
+  return h('div', { class: 'filter-banner', role: 'status' },
+    h('span', null, '🔎 Mostrando: ', h('strong', null, personLabel(f))),
+    h('button', { type: 'button', class: 'link-btn', onclick: () => setPersonFilter(where, '') }, 'Quitar filtro'));
+}
+const byPerson = (where) => (t) => matchesPerson(t, personFilter[where]);
+
+// Vista "Por persona": una columna por cada persona con sus tareas del proyecto
+function renderPeopleBoard(p) {
+  const tasks = sortTasks(pending().filter((t) => t.projectId === p.id));
+  const people = knownPeople(tasks, [p.id]);
+  const columns = [
+    ['none', '⚪ Sin asignar', []],
+    ...(myName() ? [[myName(), '🙋 ' + displayName(myName()) + ' (tú)', [myName()]]] : []),
+    ...people.map(([n, label]) => [n, '👤 ' + label, [n]]),
+  ];
+  const board = h('div', { class: 'board' });
+  for (const [key, title, assignees] of columns) {
+    const list = tasks.filter((t) => (key === 'none' ? !(t.assignees?.length) : hasName(t.assignees, key)));
+    board.append(h('section', { class: 'bucket', 'aria-label': title },
+      h('div', { class: 'bucket-header' }, h('span', { class: 'bucket-name static' }, title),
+        h('span', { class: 'bucket-count' }, String(list.length))),
+      h('button', { class: 'add-task-btn',
+        onclick: () => openTaskDialog(null, { projectId: p.id, assignees }) }, '＋ Agregar tarea'),
+      list.length ? h('ul', { class: 'task-list bucket-list' }, list.map(taskItem))
+        : h('p', { class: 'muted small' }, 'Nada pendiente.')));
+  }
+  return board;
+}
+
 function renderContent() {
   const nodes = [];
   const t = todayStr();
@@ -1075,30 +1159,35 @@ function renderContent() {
   } else if (currentView.startsWith('group:')) {
     const g = groupById(currentView.slice(6));
     if (!g) { setView('today'); return; }
+    const layout = projectLayout === 'list' ? 'list' : 'board';   // "Por persona" es solo para un proyecto
     const layoutBtn = (value, label) => h('button', {
-      class: projectLayout === value ? 'active' : '',
-      'aria-pressed': String(projectLayout === value),
+      class: layout === value ? 'active' : '',
+      'aria-pressed': String(layout === value),
       onclick: () => { projectLayout = value; localStorage.setItem(LAYOUT_KEY, value); render(); },
     }, label);
     nodes.push(h('div', { class: 'content-actions' },
       h('div', { class: 'view-switch', role: 'group', 'aria-label': 'Forma de ver el grupo' },
         layoutBtn('board', '🗂️ Tablero'), layoutBtn('list', '☰ Lista')),
-      projectLayout === 'board' ? null
+      personSelect('projects', knownPeople(data.tasks.filter((x) => projectsOfGroup(g.id).some((p) => p.id === x.projectId)),
+        projectsOfGroup(g.id).map((p) => p.id))),
+      layout === 'board' ? null
         : h('button', { class: 'btn small', onclick: () => openProjectDialog(null, g.id) }, '＋ Nuevo proyecto'),
       h('button', { class: 'btn small', onclick: () => openGroupDialog(g.id) }, '✏️ Editar grupo'),
       h('button', { class: 'btn small', onclick: () => openShareDialog('group', g.id) }, '👥 Compartir')));
     const projects = projectsOfGroup(g.id);
-    if (projectLayout === 'board') {
+    const fb = filterBanner('projects');
+    if (fb) nodes.push(fb);
+    if (layout === 'board') {
       nodes.push(renderGroupBoard(g, projects));
     } else for (const p of projects) {
-      const tasks = sortTasks(pending().filter((x) => x.projectId === p.id));
+      const tasks = sortTasks(pending().filter((x) => x.projectId === p.id)).filter(byPerson('projects'));
       const title = h('button', { class: 'link-btn group-project-link', onclick: () => setView('project:' + p.id) }, p.name + ' ›');
       nodes.push(tasks.length
         ? group(title, tasks, { color: p.color })
         : h('div', { class: 'group' }, h('div', { class: 'group-header' }, folderIcon(p.color), title,
             h('span', { class: 'muted' }, 'sin tareas pendientes'))));
     }
-    if (!projects.length && projectLayout !== 'board') {
+    if (!projects.length && layout !== 'board') {
       nodes.push(emptyState('👥', 'Este grupo aún no tiene proyectos. Crea uno en la vista Tablero, o abre un proyecto, toca "Editar proyecto" y elige este grupo.'));
     }
 
@@ -1111,26 +1200,33 @@ function renderContent() {
       'aria-pressed': String(projectLayout === value),
       onclick: () => { projectLayout = value; localStorage.setItem(LAYOUT_KEY, value); render(); },
     }, label);
+    const projTasks = data.tasks.filter((x) => x.projectId === id);
     nodes.push(h('div', { class: 'content-actions' },
       h('div', { class: 'view-switch', role: 'group', 'aria-label': 'Forma de ver el proyecto' },
-        layoutBtn('board', '🗂️ Tablero'), layoutBtn('list', '☰ Lista')),
+        layoutBtn('board', '🗂️ Tablero'), layoutBtn('list', '☰ Lista'), layoutBtn('people', '👥 Por persona')),
+      projectLayout === 'people' ? null : personSelect('projects', knownPeople(projTasks, [id])),
       h('button', { class: 'btn small', onclick: () => openProjectDialog(id) }, '✏️ Editar proyecto'),
       h('button', { class: 'btn small', onclick: () => openShareDialog('project', id) }, '👥 Compartir')));
     const people = peopleBar(p);
     if (people) nodes.push(people);
 
-    if (projectLayout === 'board') {
+    if (projectLayout !== 'people') { const fb = filterBanner('projects'); if (fb) nodes.push(fb); }
+
+    if (projectLayout === 'people') {
+      nodes.push(renderPeopleBoard(p));
+    } else if (projectLayout === 'board') {
       nodes.push(renderBoard(p));
     } else {
       // Vista de lista: las tareas agrupadas por depósito
+      const show = byPerson('projects');
       for (const b of p.buckets) {
-        const open = sortByOrder(bucketTasks(id, b.id));
+        const open = sortByOrder(bucketTasks(id, b.id)).filter(show);
         if (open.length) nodes.push(group(b.name, open));
       }
-      if (!pending().some((x) => x.projectId === id)) {
-        nodes.push(emptyState('📁', 'Este proyecto no tiene tareas pendientes.'));
+      if (!pending().some((x) => x.projectId === id && show(x))) {
+        nodes.push(emptyState('📁', personFilter.projects ? 'No hay tareas pendientes con este filtro.' : 'Este proyecto no tiene tareas pendientes.'));
       }
-      const done = data.tasks.filter((x) => x.done && x.projectId === id);
+      const done = data.tasks.filter((x) => x.done && x.projectId === id && show(x));
       if (done.length) {
         nodes.push(h('details', { class: 'completed-group' },
           h('summary', null, `Completadas (${done.length})`),
@@ -1177,8 +1273,9 @@ function inlineInput({ value = '', placeholder, onSave, onCancel, keepOpen = fal
 }
 
 function bucketColumn(p, b, index) {
-  const open = sortByOrder(bucketTasks(p.id, b.id));
-  const done = bucketTasks(p.id, b.id, true).sort((x, y) => (y.completedAt || 0) - (x.completedAt || 0));
+  const show = byPerson('projects');
+  const open = sortByOrder(bucketTasks(p.id, b.id)).filter(show);
+  const done = bucketTasks(p.id, b.id, true).filter(show).sort((x, y) => (y.completedAt || 0) - (x.completedAt || 0));
   const last = p.buckets.length - 1;
 
   // Encabezado: nombre (toca para renombrar), cantidad y menú ⋯
@@ -1273,7 +1370,7 @@ function moveProjectInGroup(projectId, dir) {
 }
 
 function projectColumn(p, index, last) {
-  const open = sortTasks(pending().filter((t) => t.projectId === p.id));
+  const open = sortTasks(pending().filter((t) => t.projectId === p.id)).filter(byPerson('projects'));
 
   const menuItem = (label, action, opts = {}) => h('button', {
     disabled: !!opts.disabled,
@@ -1417,7 +1514,7 @@ let agendaHidden = new Set((() => { try { return JSON.parse(localStorage.getItem
 // Grupo del filtro: su etiqueta; "others" si es un evento que te compartieron con una etiqueta que no tienes
 const filterKey = (t) => (!isEvent(t) ? 'tasks' : labelById(t.labelId) ? t.labelId
   : t.labelId && !isMine('task', t.id) ? 'others' : 'none');
-const shownInAgenda = (t) => !agendaHidden.has(filterKey(t));
+const shownInAgenda = (t) => !agendaHidden.has(filterKey(t)) && matchesPerson(t, personFilter.agenda);
 function toggleAgendaFilter(key) {
   if (agendaHidden.has(key)) agendaHidden.delete(key); else agendaHidden.add(key);
   localStorage.setItem(AGENDA_HIDDEN_KEY, JSON.stringify([...agendaHidden]));
@@ -1525,6 +1622,7 @@ function agendaHeader() {
       h('button', { class: 'btn small', onclick: goToToday }, 'Hoy'),
       h('button', { class: 'icon-btn', 'aria-label': `${label} siguiente`, onclick: () => moveAgenda(1) }, '›')),
     h('div', { class: 'filter-row', role: 'group', 'aria-label': 'Qué mostrar' },
+      personSelect('agenda', knownPeople(data.tasks, data.projects.map((p) => p.id))),
       chip('tasks', '📋 Tareas', 'var(--muted)'),
       ...labelsInOrder().map((l) => chip(l.id, labelTitle(l), l.color)),
       data.tasks.some((t) => filterKey(t) === 'others') ? chip('others', '👥 Compartidos conmigo', '#9ca3af') : null,
@@ -1533,10 +1631,11 @@ function agendaHeader() {
 }
 
 function renderAgenda() {
-  const header = agendaHeader();
-  if (agendaMode === 'week') return [header, renderWeekView()];
-  if (agendaMode === 'day') return [header, renderDayView()];
-  return [header, renderMonthView()];
+  const fb = filterBanner('agenda');
+  const header = fb ? [agendaHeader(), fb] : agendaHeader();
+  if (agendaMode === 'week') return [header, renderWeekView()].flat();
+  if (agendaMode === 'day') return [header, renderDayView()].flat();
+  return [header, renderMonthView()].flat();
 }
 
 function renderMonthView() {

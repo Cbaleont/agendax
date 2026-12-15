@@ -742,3 +742,18 @@ dialog .step-new { font-size: 14px; border-style: dashed; }
 .labels-list .grow { flex: 1; min-width: 0; }
 .labels-list .icon-btn.on { background: var(--primary-soft); }
 .labels-sub { font-size: 14px; margin: 14px 0 0; }
+
+/* ===== Filtro por persona ===== */
+.person-select {
+  padding: 5px 8px; font-size: 13px; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text); max-width: 190px;
+}
+.person-select.active { border-color: var(--primary); background: var(--primary-soft); color: var(--primary); font-weight: 600; }
+.filter-banner {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  background: var(--primary-soft); color: var(--text); border-radius: 10px;
+  padding: 7px 12px; margin-bottom: 12px; font-size: 14px;
+}
+.bucket-name.static { cursor: default; }
+.bucket-name.static:hover { background: none; }
+.content-actions { flex-wrap: wrap; align-items: center; }
