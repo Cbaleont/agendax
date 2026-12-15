@@ -2102,6 +2102,23 @@ function renderJoinPreview() {
 }
 taskForm.elements.meetingUrl.addEventListener('input', renderJoinPreview);
 
+/* ---------- iPhone: la parte visible de la pantalla (sin el teclado) ---------- */
+// Con el teclado abierto, las ventanas se achican para que Guardar siga a la vista
+if (window.visualViewport) {
+  const fit = () => {
+    document.documentElement.style.setProperty('--vh-visible', Math.round(visualViewport.height) + 'px');
+    // Si el iPhone dejó la pantalla corrida al cerrar el teclado, la vuelve a su lugar
+    if (visualViewport.scale <= 1.01 && (window.scrollX || window.scrollY) && !document.querySelector('dialog[open]')) window.scrollTo(0, 0);
+  };
+  visualViewport.addEventListener('resize', fit);
+  fit();
+}
+// Al enfocar un campo dentro de una ventana, que quede a la vista sobre el teclado
+document.addEventListener('focusin', (e) => {
+  if (!e.target.matches?.('dialog input, dialog textarea, dialog select')) return;
+  setTimeout(() => e.target.scrollIntoView({ block: 'nearest' }), 300);
+});
+
 /* ---------- Ficha: ver un evento o una tarea completos, sin editar ---------- */
 let detailId = null;
 const detailDialog = $('#detail-dialog');

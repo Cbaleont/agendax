@@ -214,3 +214,9 @@ hace falta un servidor de notificaciones push (paso de sincronización).
   repetición, aviso y notas con enlaces.
 - Tarea: proyecto › depósito, fecha, asignados, prioridad, pasos marcables y botón Completar.
 - En el celular sale desde abajo (se cierra deslizando); en la PC, centrada (Esc o tocar afuera).
+
+## Encuadre en iPhone
+
+- En celular, los campos usan letra de 16 px (si es menor, Safari hace zoom y la pantalla queda corrida).
+- Espacio libre para la barrita de abajo y la muesca (`env(safe-area-inset-*)`).
+- `--vh-visible` (con `visualViewport`) achica las ventanas cuando se abre el teclado.

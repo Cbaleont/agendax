@@ -873,3 +873,30 @@ body.selecting .content { padding-bottom: 90px; }
 }
 .detail-dialog .detail-steps label { display: flex; flex-direction: row; align-items: center; gap: 10px; font-size: 15px; color: var(--text); padding: 4px 0; }
 .detail-dialog .detail-steps li.done span { text-decoration: line-through; color: var(--muted); }
+
+/* ===== iPhone: encuadre ===== */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+/* Alto visible real (sin el teclado); lo actualiza app.js */
+:root { --vh-visible: 100dvh; }
+dialog { max-height: calc(var(--vh-visible) - 24px); }
+dialog form { max-height: calc(var(--vh-visible) - 32px); }
+@media (max-width: 760px) {
+  /* 1. Letra de 16 en los campos: así Safari no agranda la pantalla al escribir */
+  input, select, textarea,
+  dialog input, dialog select, dialog textarea,
+  .quick-add input, dialog .steps-list .step-text, dialog .step-new { font-size: 16px; }
+  /* 2. Barrita de abajo y muesca de los lados */
+  .content {
+    padding-bottom: calc(40px + env(safe-area-inset-bottom));
+    padding-left: max(14px, env(safe-area-inset-left));
+    padding-right: max(14px, env(safe-area-inset-right));
+  }
+  .topbar { padding-left: max(14px, env(safe-area-inset-left)); padding-right: max(14px, env(safe-area-inset-right)); }
+  .quick-add { padding-left: max(14px, env(safe-area-inset-left)); padding-right: max(14px, env(safe-area-inset-right)); }
+  .sidebar { padding-bottom: max(16px, env(safe-area-inset-bottom)); padding-left: max(12px, env(safe-area-inset-left)); }
+  .select-bar { bottom: max(16px, env(safe-area-inset-bottom)); }
+  body.selecting .content { padding-bottom: calc(90px + env(safe-area-inset-bottom)); }
+  dialog form { padding-bottom: calc(22px + env(safe-area-inset-bottom)); }
+  /* 3. Ventanas: caben en lo que deja el teclado */
+  .detail-dialog, .detail-sheet { max-height: min(85vh, calc(var(--vh-visible) - 12px)); }
+}
