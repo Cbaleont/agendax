@@ -792,3 +792,23 @@ dialog .step-new { font-size: 14px; border-style: dashed; }
 #share-form .scope-picker input[type=radio], #share-form .scope-picker input[type=checkbox] {
   width: 18px; height: 18px; min-height: 0; margin: 0; padding: 0; flex: 0 0 auto;
 }
+
+/* ===== Seleccionar varias tareas ===== */
+.select-bar {
+  position: fixed; left: 50%; transform: translateX(-50%); bottom: 16px; z-index: 40;
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  width: min(640px, calc(100% - 24px)); padding: 10px 12px; border-radius: 14px;
+  background: var(--surface, #fff); border: 1px solid var(--border); box-shadow: 0 6px 24px rgba(0,0,0,.15);
+  font-size: 14px;
+}
+.select-bar[hidden] { display: none; }
+.select-bar .spacer { flex: 1; }
+body.selecting .content { padding-bottom: 90px; }
+.select-item { cursor: pointer; }
+.select-item .select-box {
+  flex: 0 0 22px; height: 22px; border-radius: 6px; border: 2px solid var(--border-strong, #cbd5e1);
+  display: grid; place-items: center; font-weight: 700; color: #fff; margin-top: 2px;
+}
+.select-item.selected { outline: 2px solid var(--primary); background: var(--primary-soft); }
+.select-item.selected .select-box { background: var(--primary); border-color: var(--primary); }
+.select-item.not-selectable { opacity: .5; cursor: default; }

@@ -56,6 +56,14 @@
       </div>
     </aside>
     <div class="backdrop" id="backdrop"></div>
+    <!-- Barra de abajo al seleccionar varias tareas -->
+    <div class="select-bar" id="select-bar" hidden>
+      <span id="select-count"></span>
+      <span class="spacer"></span>
+      <button class="btn small" id="select-all" type="button">Todas</button>
+      <button class="btn small" id="select-cancel" type="button">Cancelar</button>
+      <button class="btn primary small" id="select-share" type="button">👥 Compartir</button>
+    </div>
 
     <!-- CONTENIDO PRINCIPAL -->
     <main class="main">
@@ -65,6 +73,7 @@
           <h1 id="view-title">Hoy</h1>
           <p id="view-subtitle"></p>
         </div>
+        <button class="btn" id="btn-select" hidden>☑ Seleccionar</button>
         <button class="btn primary" id="btn-add">＋ Tarea</button>
       </header>
 

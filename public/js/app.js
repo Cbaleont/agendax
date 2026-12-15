@@ -750,6 +750,7 @@ function render() {
   renderSidebar();
   renderHeader();
   renderContent();
+  renderSelectBar();
   if (sameView) {
     const board = contentEl.querySelector('.board');
     if (board) board.scrollLeft = boardX;
@@ -867,8 +868,55 @@ function eventItem(task) {
   return li;
 }
 
+// Tarjeta en modo selección: tocarla la marca o desmarca
+function selectItem(task) {
+  const p = projectById(task.projectId);
+  const ok = selectable(task);
+  const on = selectedTasks.has(task.id);
+  return h('li', {
+    class: `task select-item${on ? ' selected' : ''}${ok ? '' : ' not-selectable'}`, 'data-id': task.id,
+    onclick: () => { if (ok) toggleSelected(task.id); else showInfo('Solo puedes compartir tus propias tareas pendientes.'); },
+  },
+    h('span', { class: 'select-box', 'aria-hidden': 'true' }, on ? '✓' : ''),
+    h('div', { class: 'task-body' },
+      h('div', { class: 'task-title' }, task.title),
+      h('div', { class: 'task-meta' },
+        task.date ? h('span', { class: 'chip' }, '📅 ' + friendlyDate(task.date)) : null,
+        p && !currentView.startsWith('project:') ? h('span', { class: 'chip' }, folderIcon(p.color), p.name) : null,
+        ok ? null : h('span', { class: 'chip' }, isMine('task', task.id) ? '✅ completada' : '✍️ de ' + ownerOf('task', task.id)))));
+}
+
+/* ---------- Seleccionar varias tareas (para compartirlas juntas) ---------- */
+let selecting = false;
+const selectedTasks = new Set();
+const SELECT_VIEWS = ['today', 'upcoming', 'all', 'mine'];
+const canSelectHere = () => SELECT_VIEWS.includes(currentView) || currentView.startsWith('project:') || currentView.startsWith('group:');
+const selectable = (t) => !t.done && isMine('task', t.id);
+function setSelecting(on) {
+  selecting = on;
+  selectedTasks.clear();
+  render();
+}
+function toggleSelected(id) {
+  if (selectedTasks.has(id)) selectedTasks.delete(id); else selectedTasks.add(id);
+  render();
+}
+function renderSelectBar() {
+  const bar = $('#select-bar');
+  if (selecting && !canSelectHere()) { selecting = false; selectedTasks.clear(); }
+  $('#btn-select').hidden = !canSelectHere() || typeof syncState === 'undefined' || !syncState;
+  $('#btn-select').textContent = selecting ? '✕ Cancelar' : '☑ Seleccionar';
+  bar.hidden = !selecting;
+  document.body.classList.toggle('selecting', selecting);
+  if (!selecting) return;
+  const n = selectedTasks.size;
+  $('#select-count').textContent = n ? `${n} ${n === 1 ? 'tarea seleccionada' : 'tareas seleccionadas'}` : 'Toca las tareas que quieres compartir';
+  $('#select-share').disabled = !n;
+}
+
 function taskItem(task) {
   if (isEvent(task)) return eventItem(task);
+  if (selecting) return selectItem(task);
   const p = projectById(task.projectId);
   const overdue = !task.done && task.date && task.date < todayStr();
   return h('li', { class: `task prio-${task.priority}${task.done ? ' done' : ''}` },
@@ -1439,6 +1487,7 @@ const dropIndicator = h('li', { class: 'drop-indicator', 'aria-hidden': 'true' }
 
 function draggableCard(task) {
   const card = taskItem(task);
+  if (selecting) return card;
   card.draggable = true;
   card.dataset.taskId = task.id;
   card.addEventListener('dragstart', (e) => {
@@ -1826,6 +1875,7 @@ function clearCompleted() {
 }
 
 function setView(view) {
+  if (view !== currentView) selectedTasks.clear();
   currentView = view;
   closeSidebar();
   render();
@@ -2862,3 +2912,15 @@ render();
 renderNotificationButton();
 handleLaunchParams();
 checkReminders();
+
+$('#btn-select').addEventListener('click', () => setSelecting(!selecting));
+$('#select-cancel').addEventListener('click', () => setSelecting(false));
+$('#select-all').addEventListener('click', () => {
+  const ids = [...contentEl.querySelectorAll('.select-item:not(.not-selectable)')].map((li) => li.dataset.id);
+  const all = ids.length && ids.every((id) => selectedTasks.has(id));
+  ids.forEach((id) => (all ? selectedTasks.delete(id) : selectedTasks.add(id)));
+  render();
+});
+$('#select-share').addEventListener('click', () => {
+  if (selectedTasks.size) openShareDialog('tasks', [...selectedTasks]);
+});

@@ -151,6 +151,8 @@ db.exec(`
   const has = (t, c) => db.prepare(`PRAGMA table_info(${t})`).all().some((x) => x.name === c);
   if (!has('shares', 'only_buckets')) db.exec('ALTER TABLE shares ADD COLUMN only_buckets TEXT');
   if (!has('invites', 'only_buckets')) db.exec('ALTER TABLE invites ADD COLUMN only_buckets TEXT');
+  // Invitación a varias tareas juntas (lista JSON de ids)
+  if (!has('invites', 'task_ids')) db.exec('ALTER TABLE invites ADD COLUMN task_ids TEXT');
 }
 // Los eventos cuelgan de su etiqueta (los guardados antes colgaban de "sin proyecto")
 db.exec(`UPDATE items SET parent_id = coalesce(json_extract(data, '$.labelId'), '')
@@ -219,8 +221,8 @@ const q = {
   limitsOf: db.prepare("SELECT id, only_buckets FROM shares WHERE kind = 'project' AND user_id = ? AND only_buckets IS NOT NULL"),
   addShare: db.prepare('INSERT OR IGNORE INTO shares (kind, id, user_id, created_at) VALUES (?, ?, ?, ?)'),
   delShare: db.prepare('DELETE FROM shares WHERE kind = ? AND id = ? AND user_id = ?'),
-  addInvite: db.prepare(`INSERT INTO invites (token_hash, created_by, kind, id, created_at, expires_at, only_buckets)
-                         VALUES (?, ?, ?, ?, ?, ?, ?)`),
+  addInvite: db.prepare(`INSERT INTO invites (token_hash, created_by, kind, id, created_at, expires_at, only_buckets, task_ids)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
   invite: db.prepare(`SELECT i.*, coalesce(u.display_name, u.username) AS from_name FROM invites i JOIN users u ON u.id = i.created_by
                       WHERE i.token_hash = ?`),
   useInvite: db.prepare('UPDATE invites SET used_by = ?, used_at = ? WHERE token_hash = ? AND used_by IS NULL'),
@@ -682,6 +684,44 @@ function changeShare(row, userId, add) {
   }
 }
 
+// ---------- Varias tareas juntas ----------
+const MAX_TASKS_SHARE = 50;
+// Lee y revisa una lista de tareas: todas tuyas y que existan
+function readTasks(req, res) {
+  const ids = req.body?.ids;
+  if (!Array.isArray(ids) || !ids.length || ids.length > MAX_TASKS_SHARE ||
+      ids.some((x) => typeof x !== 'string' || !x || x.length > 64)) {
+    res.status(400).json({ error: `Elige entre 1 y ${MAX_TASKS_SHARE} tareas.` });
+    return null;
+  }
+  const rows = [];
+  for (const id of new Set(ids)) {
+    const row = q.item.get('task', id);
+    if (!row || row.deleted) {
+      res.status(404).json({ error: 'Alguna tarea no se encontró. Espera a que termine de sincronizar e intenta de nuevo.' });
+      return null;
+    }
+    if (row.owner_id !== req.user.id) {
+      res.status(403).json({ error: `Solo puedes compartir tus propias tareas: «${itemName(row)}» es de otra persona.` });
+      return null;
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+const taskTitles = (rows) => rows.map(itemName);
+
+app.post('/api/compartir/varias', needUser, authLimit2(), (req, res) => {
+  const rows = readTasks(req, res);
+  if (!rows) return;
+  const name = typeof req.body.username === 'string' ? req.body.username.trim() : '';
+  const target = findUser(name);
+  if (!target) return res.status(404).json({ error: `No hay nadie en AgendaX con el celular «${name}». Si aún no la usa, invítalo por WhatsApp.` });
+  if (target.id === req.user.id) return res.status(400).json({ error: 'Ese usuario eres tú.' });
+  for (const row of rows) changeShare(row, target.id, true);
+  res.json({ ok: true, count: rows.length, nombre: displayNamesOf([q.userById.get(target.id).username]) });
+});
+
 // Lista de depósitos elegidos: null = todo el proyecto. Solo ids que existen en el proyecto.
 function readOnlyBuckets(row, value) {
   if (value === null || value === undefined) return { only: null };
@@ -773,6 +813,16 @@ app.post('/api/compartir/quitar', needUser, (req, res) => {
 // Crea un enlace de invitación de un solo uso (vence en 7 días)
 const INVITE_DAYS = 7;
 app.post('/api/invitar', needUser, authLimit2(), (req, res) => {
+  if (Array.isArray(req.body?.ids)) {
+    const rows = readTasks(req, res);
+    if (!rows) return;
+    const token = randomBytes(24).toString('base64url');
+    const now = Date.now();
+    q.purgeInvites.run(now);
+    q.addInvite.run(sha256(token), req.user.id, 'task', rows[0].id, now, now + INVITE_DAYS * 864e5, null,
+      JSON.stringify(rows.map((r) => r.id)));
+    return res.json({ token, dias: INVITE_DAYS, tipo: 'las tareas', nombre: itemName(rows[0]), tareas: taskTitles(rows) });
+  }
   const row = readTarget(req, res);
   if (!row) return;
   if (row.owner_id !== req.user.id) return res.status(403).json({ error: 'Solo el dueño puede invitar.' });
@@ -789,6 +839,13 @@ function readInvite(token) {
   if (typeof token !== 'string' || token.length < 20 || token.length > 64) return null;
   const inv = q.invite.get(sha256(token));
   if (!inv || inv.used_by || inv.expires_at <= Date.now()) return null;
+  // Invitación a varias tareas: valen las que sigan existiendo y sean de quien invitó
+  if (inv.task_ids) {
+    const rows = (parseList(inv.task_ids) || []).map((id) => q.item.get('task', id))
+      .filter((r) => r && !r.deleted && r.owner_id === inv.created_by);
+    if (!rows.length) return null;
+    return { inv, row: rows[0], rows };
+  }
   const row = q.item.get(inv.kind, inv.id);
   if (!row || row.deleted || row.owner_id !== inv.created_by) return null;
   return { inv, row };
@@ -799,6 +856,7 @@ const INVITE_GONE = 'Esta invitación ya se usó o venció. Pide a quien te invi
 app.post('/api/invitacion/ver', authLimit, (req, res) => {
   const found = readInvite(req.body?.token);
   if (!found) return res.status(404).json({ error: INVITE_GONE });
+  if (found.rows) return res.json({ de: found.inv.from_name, tipo: 'las tareas', nombre: itemName(found.row), tareas: taskTitles(found.rows) });
   res.json({ de: found.inv.from_name, tipo: kindLabel(found.row), nombre: itemName(found.row), grupo: groupName(found.row),
     depositos: bucketNames(found.row, parseList(found.inv.only_buckets)) });
 });
@@ -808,6 +866,10 @@ function acceptInvite(token, userId) {
   if (!found) return { error: INVITE_GONE };
   if (found.row.owner_id === userId) return { error: 'Esta invitación la creaste tú: mándala a la otra persona.' };
   if (!q.useInvite.run(userId, Date.now(), sha256(token)).changes) return { error: INVITE_GONE };
+  if (found.rows) {
+    for (const row of found.rows) changeShare(row, userId, true);
+    return { ok: true, de: found.inv.from_name, tipo: 'las tareas', nombre: itemName(found.row), tareas: taskTitles(found.rows) };
+  }
   // El límite se guarda junto con el acceso: desde el primer momento ve solo lo elegido
   const only = parseList(found.inv.only_buckets);
   const had = q.shareRow.get(found.row.kind, found.row.id, userId);

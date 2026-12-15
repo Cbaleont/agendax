@@ -362,7 +362,7 @@ $('#login-form').addEventListener('submit', async (e) => {
     if (ok) {
       closeSidebar();
       showInfo(joined
-        ? `✅ Listo, ${res.user.name}: ya tienes ${joined.tipo} «${joined.nombre}»${delGrupo(joined)}${joined.depositos?.length ? ` (solo ${quoteList(joined.depositos)})` : ''} que te compartió ${joined.de}.`
+        ? `✅ Listo, ${res.user.name}: ya tienes ${joined.tareas ? inviteTarget(joined).replace(/^a /, '') : `${joined.tipo} «${joined.nombre}»`}${delGrupo(joined)}${joined.depositos?.length ? ` (solo ${quoteList(joined.depositos)})` : ''} que te compartió ${joined.de}.`
         : `✅ Entraste como ${res.user.name}. Tus tareas se sincronizan solas.`);
       if (res.user.needsProfile) openProfileDialog();
       else if (typeof offerInstallOnce === 'function') offerInstallOnce();
@@ -468,6 +468,7 @@ async function openShareDialog(kind, id) {
     if (confirm('Para compartir necesitas entrar con tu usuario de AgendaX.\n\n¿Entrar ahora?')) openLoginDialog(false);
     return;
   }
+  if (kind === 'tasks') return openShareTasksDialog(id);
   shareTarget = { kind, id };
   shareInviteToken = null;
   shareScope = null;
@@ -486,6 +487,25 @@ async function openShareDialog(kind, id) {
   await syncNow();
   await loadMembers();
   if (mine) prepareInvite();
+}
+
+// Compartir varias tareas juntas (las que marcaste con "Seleccionar")
+async function openShareTasksDialog(ids) {
+  shareTarget = { kind: 'tasks', ids };
+  shareInviteToken = null;
+  shareScope = null;
+  const tasks = ids.map((x) => data.tasks.find((t) => t.id === x)).filter(Boolean);
+  $('#share-title').textContent = `Compartir ${tasks.length} ${tasks.length === 1 ? 'tarea' : 'tareas'}`;
+  $('#share-hint').textContent = 'La persona verá y podrá editar solo estas tareas, no el resto del proyecto.';
+  $('#share-error').textContent = '';
+  $('#share-form').reset();
+  $('#share-scope').hidden = true;
+  $('#share-owner-tools').hidden = false;
+  $('#share-members').replaceChildren(...tasks.map((t) => h('li', null, h('span', { class: 'member-name' }, '📌 ' + t.title))));
+  const dlg = $('#share-dialog');
+  if (!dlg.open) dlg.showModal();
+  await syncNow();
+  prepareInvite();
 }
 
 async function loadMembers() {
@@ -577,6 +597,20 @@ $('#share-form').addEventListener('submit', async (e) => {
   if (!username) return;
   $('#share-error').textContent = '';
   if (shareScope && !shareScope.length) { $('#share-error').textContent = 'Marca al menos un depósito.'; return; }
+  if (shareTarget.kind === 'tasks') {
+    try {
+      const r = await api('compartir/varias', { ids: shareTarget.ids, username });
+      input.value = '';
+      syncNow();
+      const who = Object.values(r.nombre || {})[0] || username;
+      showInfo(`✅ ${r.count} ${r.count === 1 ? 'tarea compartida' : 'tareas compartidas'} con ${who}.`);
+      $('#share-dialog').close();
+      if (typeof setSelecting === 'function') setSelecting(false);
+    } catch (err) {
+      $('#share-error').textContent = err instanceof TypeError ? 'Necesitas internet para compartir.' : err.message;
+    }
+    return;
+  }
   try {
     renderMembers({ ...(await api('compartir', { ...shareTarget, username, soloDepositos: shareScope })), mine: true });
     input.value = '';
@@ -592,7 +626,8 @@ $('#share-form').addEventListener('submit', async (e) => {
 async function prepareInvite() {
   shareInviteToken = null;
   try {
-    const r = await api('invitar', { ...shareTarget, soloDepositos: shareScope });
+    const r = await api('invitar', shareTarget.kind === 'tasks'
+      ? { ids: shareTarget.ids } : { ...shareTarget, soloDepositos: shareScope });
     shareInviteToken = r.token;
     shareInviteInfo = r;
   } catch (err) {
@@ -613,6 +648,12 @@ const delGrupo = (info) => (info?.grupo ? ` del grupo «${info.grupo}»` : '');
 const quoteList = (list) => list.map((x) => `«${x}»`).join(', ').replace(/, ([^,]*)$/, ' y $1');
 // "al proyecto «X» del grupo «Y»" o "al depósito «A» del proyecto «X» del grupo «Y»"
 function inviteTarget(info) {
+  const tareas = info?.tareas || [];
+  if (tareas.length === 1) return `a la tarea «${tareas[0]}»`;
+  if (tareas.length) {
+    const shown = tareas.slice(0, 5);
+    return `a ${tareas.length} tareas: ${quoteList(shown)}${tareas.length > shown.length ? ` y ${tareas.length - shown.length} más` : ''}`;
+  }
   const deps = info?.depositos || [];
   if (deps.length) return `${deps.length === 1 ? 'al depósito' : 'a los depósitos'} ${quoteList(deps)} del proyecto «${info.nombre}»${delGrupo(info)}`;
   return `${aTipo(info.tipo)} «${info.nombre}»${delGrupo(info)}`;

@@ -182,3 +182,10 @@ hace falta un servidor de notificaciones push (paso de sincronización).
   demás depósitos ni sus tareas, y no deja editarlos. Si además le compartes el grupo, ve todo.
 - Un depósito nuevo que crea esa persona queda dentro de lo que ve.
 - En la lista de personas: "solo ve: …" y el botón **Qué ve** para cambiarlo.
+
+## Compartir varias tareas juntas
+
+- Botón **☑ Seleccionar** arriba (Hoy, Próximos, Todas, proyectos y grupos): se marcan
+  tareas propias pendientes y la barra de abajo tiene **👥 Compartir**.
+- Por celular (`/api/compartir/varias`) o con **un solo enlace** (`/api/invitar` con `ids`,
+  guardado en `invites.task_ids`). La persona ve solo esas tareas, no el proyecto.
