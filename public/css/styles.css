@@ -689,3 +689,7 @@ dialog .step-new { font-size: 14px; border-style: dashed; }
 }
 .move-banner span { flex: 1; }
 .move-banner a.btn { text-decoration: none; white-space: nowrap; }
+
+/* Agregar pasos: cuadro + botón (en el celular no siempre hay tecla Enter) */
+.step-add-row { display: flex; gap: 6px; align-items: center; }
+.step-add-row .step-new { flex: 1; min-width: 0; }

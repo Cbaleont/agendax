@@ -677,10 +677,21 @@ function folderIcon(color) {
   return svg;
 }
 
+let lastRenderedView = null;
 function render() {
+  // Si sigues en la misma vista, se mantiene donde estabas (scroll y depósito del tablero)
+  const sameView = lastRenderedView === currentView;
+  const scrollY = contentEl.scrollTop;
+  const boardX = contentEl.querySelector('.board')?.scrollLeft || 0;
   renderSidebar();
   renderHeader();
   renderContent();
+  if (sameView) {
+    const board = contentEl.querySelector('.board');
+    if (board) board.scrollLeft = boardX;
+    contentEl.scrollTop = scrollY;
+  }
+  lastRenderedView = currentView;
   // Si hay un cuadro de texto abierto en el tablero, el cursor va directo ahí
   const inline = contentEl.querySelector('.bucket-input');
   if (inline && document.activeElement !== inline) inline.focus();
@@ -1578,6 +1589,17 @@ function openTaskDialog(id, defaults = {}) {
 
 taskForm.addEventListener('submit', (e) => {
   e.preventDefault();
+  // En el celular, la tecla "Ir/Siguiente" del teclado envía el formulario: si estabas
+  // escribiendo un paso, se agrega el paso y la tarea sigue abierta para escribir el siguiente.
+  if (!e.submitter && document.activeElement === $('#step-new')) {
+    addStepFromInput();
+    $('#step-new').focus();
+    return;
+  }
+  if (!e.submitter && $('#steps-list').contains(document.activeElement)) {
+    $('#step-new').focus();   // estabas corrigiendo un paso: pasa al cuadro del siguiente
+    return;
+  }
   const f = taskForm.elements;
   const fields = {
     title: f.title.value.trim(),
@@ -1713,7 +1735,7 @@ function renderStepsEditor() {
     }, '✕');
     return h('li', null, box, text, del);
   }));
-  $('#step-new').hidden = dialogSteps.length >= MAX_STEPS;
+  $('#step-new').hidden = $('#step-add').hidden = dialogSteps.length >= MAX_STEPS;
 }
 
 function addStepFromInput() {
@@ -1725,6 +1747,11 @@ function addStepFromInput() {
   renderStepsEditor();
   return true;
 }
+
+$('#step-add').addEventListener('click', () => {
+  addStepFromInput();
+  $('#step-new').focus();   // el teclado sigue abierto para el siguiente paso
+});
 
 $('#step-new').addEventListener('keydown', (e) => {
   if (e.key !== 'Enter') return;
