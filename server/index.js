@@ -146,6 +146,12 @@ db.exec(`
   if (!userCols.includes('last_seen')) db.exec('ALTER TABLE users ADD COLUMN last_seen INTEGER');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_phone ON users (phone) WHERE phone IS NOT NULL');
 }
+// "Solo ve estos depósitos": acceso limitado a parte de un proyecto (lista JSON de ids)
+{
+  const has = (t, c) => db.prepare(`PRAGMA table_info(${t})`).all().some((x) => x.name === c);
+  if (!has('shares', 'only_buckets')) db.exec('ALTER TABLE shares ADD COLUMN only_buckets TEXT');
+  if (!has('invites', 'only_buckets')) db.exec('ALTER TABLE invites ADD COLUMN only_buckets TEXT');
+}
 // Los eventos cuelgan de su etiqueta (los guardados antes colgaban de "sin proyecto")
 db.exec(`UPDATE items SET parent_id = coalesce(json_extract(data, '$.labelId'), '')
          WHERE kind = 'task' AND json_extract(data, '$.type') = 'event'
@@ -206,12 +212,15 @@ const q = {
   userById: db.prepare('SELECT id, username, access_rev FROM users WHERE id = ?'),
   setAccessRev: db.prepare('UPDATE users SET access_rev = ? WHERE id = ?'),
   shareCounts: db.prepare('SELECT kind, id, COUNT(*) AS n FROM shares GROUP BY kind, id'),
-  members: db.prepare(`SELECT u.username FROM shares s JOIN users u ON u.id = s.user_id
+  members: db.prepare(`SELECT u.username, s.only_buckets FROM shares s JOIN users u ON u.id = s.user_id
                        WHERE s.kind = ? AND s.id = ? ORDER BY u.username`),
+  shareRow: db.prepare('SELECT only_buckets FROM shares WHERE kind = ? AND id = ? AND user_id = ?'),
+  setShareLimit: db.prepare('UPDATE shares SET only_buckets = ? WHERE kind = ? AND id = ? AND user_id = ?'),
+  limitsOf: db.prepare("SELECT id, only_buckets FROM shares WHERE kind = 'project' AND user_id = ? AND only_buckets IS NOT NULL"),
   addShare: db.prepare('INSERT OR IGNORE INTO shares (kind, id, user_id, created_at) VALUES (?, ?, ?, ?)'),
   delShare: db.prepare('DELETE FROM shares WHERE kind = ? AND id = ? AND user_id = ?'),
-  addInvite: db.prepare(`INSERT INTO invites (token_hash, created_by, kind, id, created_at, expires_at)
-                         VALUES (?, ?, ?, ?, ?, ?)`),
+  addInvite: db.prepare(`INSERT INTO invites (token_hash, created_by, kind, id, created_at, expires_at, only_buckets)
+                         VALUES (?, ?, ?, ?, ?, ?, ?)`),
   invite: db.prepare(`SELECT i.*, coalesce(u.display_name, u.username) AS from_name FROM invites i JOIN users u ON u.id = i.created_by
                       WHERE i.token_hash = ?`),
   useInvite: db.prepare('UPDATE invites SET used_by = ?, used_at = ? WHERE token_hash = ? AND used_by IS NULL'),
@@ -404,6 +413,7 @@ const keyOf = (kind, id) => kind + ':' + id;
 const parseData = (row) => { try { return JSON.parse(row.data) || {}; } catch { return {}; } };
 const lower = (s) => String(s || '').toLowerCase();
 // ¿La lista "ocultar a" de una tarea o depósito incluye a esta persona?
+const parseList = (txt) => { try { const v = JSON.parse(txt); return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : null; } catch { return null; } };
 const hiddenFor = (list, name) => Array.isArray(list) && list.some((x) => lower(x) === name);
 
 // Lo que ve una persona. Además de quién lo compartió, el dueño de un proyecto
@@ -414,9 +424,17 @@ function visibleSet(userId) {
   const set = new Set(q.visible.all({ u: userId }).map((r) => keyOf(r.kind, r.id)));
   const name = lower(q.userById.get(userId)?.username);
   const hiddenBuckets = new Map();
+  // Proyectos donde solo ves algunos depósitos (si además te compartieron su grupo, ves todo)
+  const limitRows = new Map(q.limitsOf.all(userId).map((r) => [r.id, parseList(r.only_buckets)]));
+  const limits = new Map();
   for (const row of q.othersItems.all('project', userId)) {
     if (!set.has(keyOf('project', row.id))) continue;
-    const hidden = (parseData(row).buckets || []).filter((b) => hiddenFor(b?.hiddenFrom, name)).map((b) => b.id);
+    const allowed = limitRows.get(row.id);
+    const limited = allowed && !(row.parent_id && set.has(keyOf('group', row.parent_id)));
+    if (limited) limits.set(row.id, new Set(allowed));
+    const hidden = (parseData(row).buckets || [])
+      .filter((b) => hiddenFor(b?.hiddenFrom, name) || (limited && !limits.get(row.id).has(b?.id)))
+      .map((b) => b.id);
     if (hidden.length) hiddenBuckets.set(row.id, new Set(hidden));
   }
   // Tareas: las de un depósito oculto no se ven (aunque las haya creado esa persona);
@@ -426,9 +444,10 @@ function visibleSet(userId) {
     if (!set.has(key)) continue;
     const t = parseData(row);
     if (hiddenBuckets.get(row.parent_id)?.has(t.bucketId) ||
+        (limits.has(row.parent_id) && !limits.get(row.parent_id).has(t.bucketId)) ||
         (row.owner_id !== userId && hiddenFor(t.hiddenFrom, name))) set.delete(key);
   }
-  return { set, hiddenBuckets, has: (k) => set.has(k) };
+  return { set, hiddenBuckets, limits, has: (k) => set.has(k) };
 }
 // El grupo de un proyecto o el proyecto de una tarea (lo dice la propia pieza)
 function parentOf(kind, data) {
@@ -493,7 +512,7 @@ function namesFor(userId, visible) {
 //  - Si alguien que no ve un depósito edita el proyecto, ese depósito se conserva.
 // Devuelve los datos ya corregidos y si cambió a quién se oculta algo.
 const hiddenKey = (list) => JSON.stringify((Array.isArray(list) ? list : []).map(lower).sort());
-function protectHidden(kind, row, data, userId) {
+function protectHidden(kind, row, data, userId, limits = new Map()) {
   const old = parseData(row);
   if (kind === 'project') {
     const oldBuckets = Array.isArray(old.buckets) ? old.buckets : [];
@@ -501,7 +520,17 @@ function protectHidden(kind, row, data, userId) {
     const before = JSON.stringify(oldBuckets.map((b) => [b.id, hiddenKey(b.hiddenFrom)]));
     if (row.owner_id !== userId) {
       const name = lower(q.userById.get(userId)?.username);
+      const allowed = limits.get(row.id);
+      const notMine = (b) => hiddenFor(b.hiddenFrom, name) || (allowed && !allowed.has(b.id));
       const oldById = new Map(oldBuckets.map((b) => [b.id, b]));
+      // Un depósito nuevo que crea alguien con acceso limitado: también lo puede ver
+      if (allowed) {
+        const added = buckets.map((b) => b?.id).filter((id) => typeof id === 'string' && !oldById.has(id) && !allowed.has(id));
+        if (added.length) {
+          added.forEach((id) => allowed.add(id));
+          q.setShareLimit.run(JSON.stringify([...allowed]), 'project', row.id, userId);
+        }
+      }
       buckets = buckets.map((b) => {
         const { hiddenFrom, ...rest } = b || {};
         const prev = oldById.get(b?.id);
@@ -509,7 +538,7 @@ function protectHidden(kind, row, data, userId) {
       });
       // Los depósitos que esta persona no ve vuelven a su lugar
       oldBuckets.forEach((b, i) => {
-        if (hiddenFor(b.hiddenFrom, name) && !buckets.some((x) => x.id === b.id)) buckets.splice(Math.min(i, buckets.length), 0, b);
+        if (notMine(b) && !buckets.some((x) => x.id === b.id)) buckets.splice(Math.min(i, buckets.length), 0, b);
       });
       data.buckets = buckets;
     }
@@ -578,7 +607,7 @@ app.post('/api/sync', needUser, (req, res) => {
       if (parent !== row.parent_id) moved = true;
       let data = c.deleted ? row.data : c.data;
       if (!c.deleted && !row.deleted) {
-        const fixed = protectHidden(c.kind, row, JSON.parse(c.data), u);
+        const fixed = protectHidden(c.kind, row, JSON.parse(c.data), u, canSee.limits);
         data = JSON.stringify(fixed.data);
         if (fixed.changed) moved = true;     // cambió a quién se oculta algo
       }
@@ -620,8 +649,12 @@ function readTarget(req, res) {
 function membersOf(row) {
   const names = new Map(q.usernames.all().map((u) => [u.id, u.username]));
   const owner = names.get(row.owner_id) || '';
-  const members = q.members.all(row.kind, row.id).map((m) => m.username);
-  return { owner, members, names: displayNamesOf([owner, ...members]) };
+  const rows = q.members.all(row.kind, row.id);
+  const members = rows.map((m) => m.username);
+  // Quién ve solo algunos depósitos: { usuario: [ids] }
+  const solo = {};
+  for (const m of rows) { const l = m.only_buckets && parseList(m.only_buckets); if (l) solo[m.username] = l; }
+  return { owner, members, solo, names: displayNamesOf([owner, ...members]) };
 }
 // { usuario: "Nombre visible" } para una lista de usuarios
 function displayNamesOf(usernames) {
@@ -647,6 +680,32 @@ function changeShare(row, userId, add) {
     db.exec('ROLLBACK');
     throw err;
   }
+}
+
+// Lista de depósitos elegidos: null = todo el proyecto. Solo ids que existen en el proyecto.
+function readOnlyBuckets(row, value) {
+  if (value === null || value === undefined) return { only: null };
+  if (row.kind !== 'project' || !Array.isArray(value)) return { error: 'Datos no válidos.' };
+  const ids = new Set((parseData(row).buckets || []).map((b) => b?.id));
+  const only = [...new Set(value.filter((x) => typeof x === 'string' && ids.has(x)))];
+  if (!only.length) return { error: 'Elige al menos un depósito.' };
+  return { only };
+}
+const bucketNames = (row, only) => {
+  if (!only) return [];
+  const byId = new Map((parseData(row).buckets || []).map((b) => [b?.id, String(b?.name || '').slice(0, 60)]));
+  return only.map((id) => byId.get(id)).filter(Boolean);
+};
+// Cambia qué depósitos ve alguien (null = todo) y le avisa a sus dispositivos
+function setLimit(row, userId, only) {
+  const prev = q.shareRow.get(row.kind, row.id, userId);
+  if (!prev) return;
+  const next = only ? JSON.stringify(only) : null;
+  if ((prev.only_buckets ?? null) === next) return;
+  q.setShareLimit.run(next, row.kind, row.id, userId);
+  const { v: rev } = q.nextRev.get();
+  q.touchItem.run(rev, row.kind, row.id);
+  q.setAccessRev.run(rev, userId);
 }
 
 app.post('/api/compartir/miembros', needUser, (req, res) => {
@@ -676,7 +735,25 @@ app.post('/api/compartir', needUser, authLimit2(), (req, res) => {
   const target = findUser(name);
   if (!target) return res.status(404).json({ error: `No hay nadie en AgendaX con el celular «${name}». Si aún no la usa, invítalo por WhatsApp.` });
   if (target.id === req.user.id) return res.status(400).json({ error: 'Ese usuario eres tú.' });
+  const lim = readOnlyBuckets(row, req.body.soloDepositos);
+  if (lim.error) return res.status(400).json({ error: lim.error });
+  const had = q.shareRow.get(row.kind, row.id, target.id);
   changeShare(row, target.id, true);
+  // A quien ya estaba, no se le cambia lo que ve (para eso está "Qué ve")
+  if (!had) setLimit(row, target.id, lim.only);
+  res.json(membersOf(row));
+});
+
+// El dueño cambia qué depósitos ve una persona del proyecto
+app.post('/api/compartir/limite', needUser, (req, res) => {
+  const row = readTarget(req, res);
+  if (!row) return;
+  if (row.owner_id !== req.user.id) return res.status(403).json({ error: 'Solo el dueño puede cambiarlo.' });
+  const target = q.userByName.get(typeof req.body.username === 'string' ? req.body.username : '');
+  if (!target || !q.shareRow.get(row.kind, row.id, target.id)) return res.status(404).json({ error: 'Esa persona no está en este proyecto.' });
+  const lim = readOnlyBuckets(row, req.body.soloDepositos);
+  if (lim.error) return res.status(400).json({ error: lim.error });
+  setLimit(row, target.id, lim.only);
   res.json(membersOf(row));
 });
 
@@ -699,11 +776,13 @@ app.post('/api/invitar', needUser, authLimit2(), (req, res) => {
   const row = readTarget(req, res);
   if (!row) return;
   if (row.owner_id !== req.user.id) return res.status(403).json({ error: 'Solo el dueño puede invitar.' });
+  const lim = readOnlyBuckets(row, req.body.soloDepositos);
+  if (lim.error) return res.status(400).json({ error: lim.error });
   const token = randomBytes(24).toString('base64url');
   const now = Date.now();
   q.purgeInvites.run(now);
-  q.addInvite.run(sha256(token), req.user.id, row.kind, row.id, now, now + INVITE_DAYS * 864e5);
-  res.json({ token, dias: INVITE_DAYS, nombre: itemName(row), tipo: kindLabel(row), grupo: groupName(row) });
+  q.addInvite.run(sha256(token), req.user.id, row.kind, row.id, now, now + INVITE_DAYS * 864e5, lim.only ? JSON.stringify(lim.only) : null);
+  res.json({ token, dias: INVITE_DAYS, nombre: itemName(row), tipo: kindLabel(row), grupo: groupName(row), depositos: bucketNames(row, lim.only) });
 });
 
 function readInvite(token) {
@@ -720,7 +799,8 @@ const INVITE_GONE = 'Esta invitación ya se usó o venció. Pide a quien te invi
 app.post('/api/invitacion/ver', authLimit, (req, res) => {
   const found = readInvite(req.body?.token);
   if (!found) return res.status(404).json({ error: INVITE_GONE });
-  res.json({ de: found.inv.from_name, tipo: kindLabel(found.row), nombre: itemName(found.row), grupo: groupName(found.row) });
+  res.json({ de: found.inv.from_name, tipo: kindLabel(found.row), nombre: itemName(found.row), grupo: groupName(found.row),
+    depositos: bucketNames(found.row, parseList(found.inv.only_buckets)) });
 });
 
 function acceptInvite(token, userId) {
@@ -728,8 +808,22 @@ function acceptInvite(token, userId) {
   if (!found) return { error: INVITE_GONE };
   if (found.row.owner_id === userId) return { error: 'Esta invitación la creaste tú: mándala a la otra persona.' };
   if (!q.useInvite.run(userId, Date.now(), sha256(token)).changes) return { error: INVITE_GONE };
-  changeShare(found.row, userId, true);
-  return { ok: true, de: found.inv.from_name, tipo: kindLabel(found.row), nombre: itemName(found.row), grupo: groupName(found.row) };
+  // El límite se guarda junto con el acceso: desde el primer momento ve solo lo elegido
+  const only = parseList(found.inv.only_buckets);
+  const had = q.shareRow.get(found.row.kind, found.row.id, userId);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (!had) {
+      q.addShare.run(found.row.kind, found.row.id, userId, Date.now());
+      if (only) q.setShareLimit.run(JSON.stringify(only), found.row.kind, found.row.id, userId);
+      const { v: rev } = q.nextRev.get();
+      q.touchItem.run(rev, found.row.kind, found.row.id);
+      q.setAccessRev.run(rev, userId);
+    }
+    db.exec('COMMIT');
+  } catch (err) { db.exec('ROLLBACK'); throw err; }
+  return { ok: true, de: found.inv.from_name, tipo: kindLabel(found.row), nombre: itemName(found.row), grupo: groupName(found.row),
+    depositos: had ? [] : bucketNames(found.row, only) };
 }
 
 app.post('/api/invitacion/aceptar', needUser, (req, res) => {

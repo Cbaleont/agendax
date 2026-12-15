@@ -173,3 +173,12 @@ hace falta un servidor de notificaciones push (paso de sincronización).
 - iPhone/iPad: pasos con Safari → Compartir → "Añadir a pantalla de inicio";
   avisa si iOS es menor a 16.4 (sin recordatorios) o si se abrió dentro de WhatsApp/Facebook.
 - Después de entrar o registrarse en el celular, la guía aparece sola una vez.
+
+## Compartir solo algunos depósitos
+
+- Al compartir un proyecto se elige **"Todo el proyecto"** o **"Solo estos depósitos"**.
+  Vale para agregar por celular y para el enlace de invitación (el límite va dentro del enlace).
+- Se guarda en `shares.only_buckets` (e `invites.only_buckets`). El servidor no envía los
+  demás depósitos ni sus tareas, y no deja editarlos. Si además le compartes el grupo, ve todo.
+- Un depósito nuevo que crea esa persona queda dentro de lo que ve.
+- En la lista de personas: "solo ve: …" y el botón **Qué ve** para cambiarlo.

@@ -316,7 +316,7 @@ async function openLoginDialog(createAccount = false) {
     : 'Entra con tu celular y tu contraseña. Tus tareas se sincronizan entre el PC y el celular.';
   if (invited) {
     $('#login-title').textContent = '👥 Crea tu cuenta';
-    $('#login-hint').textContent = `${pendingInvite.info.de} te invitó ${aTipo(pendingInvite.info.tipo)} «${pendingInvite.info.nombre}»${delGrupo(pendingInvite.info)}. ` +
+    $('#login-hint').textContent = `${pendingInvite.info.de} te invitó ${inviteTarget(pendingInvite.info)}. ` +
       'Escribe tu nombre, tu celular y una contraseña (mínimo 8 caracteres), y listo.';
   }
   dlg.showModal();
@@ -362,7 +362,7 @@ $('#login-form').addEventListener('submit', async (e) => {
     if (ok) {
       closeSidebar();
       showInfo(joined
-        ? `✅ Listo, ${res.user.name}: ya tienes ${joined.tipo} «${joined.nombre}»${delGrupo(joined)} que te compartió ${joined.de}.`
+        ? `✅ Listo, ${res.user.name}: ya tienes ${joined.tipo} «${joined.nombre}»${delGrupo(joined)}${joined.depositos?.length ? ` (solo ${quoteList(joined.depositos)})` : ''} que te compartió ${joined.de}.`
         : `✅ Entraste como ${res.user.name}. Tus tareas se sincronizan solas.`);
       if (res.user.needsProfile) openProfileDialog();
       else if (typeof offerInstallOnce === 'function') offerInstallOnce();
@@ -397,10 +397,57 @@ async function logout() {
 let shareTarget = null;          // { kind, id }
 let shareInviteToken = null;     // enlace preparado al abrir la ventana (sirve una vez)
 let shareInviteInfo = null;
+let shareScope = null;           // proyecto: null = todo, o la lista de depósitos que verá la persona
+
+// Selector "¿Qué podrá ver?": todo el proyecto o solo algunos depósitos.
+// onChange recibe null (todo) o la lista de ids elegidos (puede quedar vacía).
+function scopePicker(project, selected, onChange) {
+  const name = 'scope-' + Math.random().toString(36).slice(2, 8);
+  let only = selected ? [...selected] : null;
+  const boxes = h('div', { class: 'scope-buckets' }, project.buckets.map((b) => {
+    const cb = h('input', { type: 'checkbox', value: b.id });
+    cb.checked = !!only?.includes(b.id);
+    cb.addEventListener('change', () => {
+      only = [...boxes.querySelectorAll('input:checked')].map((x) => x.value);
+      onChange(only);
+    });
+    return h('label', { class: 'scope-bucket' }, cb, ' ' + b.name);
+  }));
+  const radio = (value, text) => {
+    const r = h('input', { type: 'radio', name, value });
+    r.checked = (value === 'all') === !only;
+    r.addEventListener('change', () => {
+      if (value === 'all') only = null;
+      else only = [...boxes.querySelectorAll('input:checked')].map((x) => x.value);
+      boxes.hidden = !only;
+      onChange(only);
+    });
+    return h('label', { class: 'scope-radio' }, r, ' ' + text);
+  };
+  boxes.hidden = !only;
+  return h('div', { class: 'scope-picker' }, radio('all', 'Todo el proyecto'), radio('some', 'Solo estos depósitos:'), boxes);
+}
+
+function renderShareScope() {
+  const box = $('#share-scope');
+  const p = shareTarget.kind === 'project' ? projectById(shareTarget.id) : null;
+  box.hidden = !p || !p.buckets?.length;
+  if (box.hidden) return;
+  let timer = null;
+  box.replaceChildren(h('p', { class: 'scope-title' }, '¿Qué podrá ver la persona que agregues o invites?'),
+    scopePicker(p, shareScope, (only) => {
+      shareScope = only;
+      $('#share-error').textContent = only && !only.length ? 'Marca al menos un depósito.' : '';
+      // El enlace de invitación lleva lo elegido: se prepara uno nuevo
+      clearTimeout(timer);
+      if (!only || only.length) timer = setTimeout(prepareInvite, 300);
+      else shareInviteToken = null;
+    }));
+}
 
 const SHARE_WHAT = {
   group: ['grupo', 'Podrán ver y editar este grupo, sus proyectos y sus tareas. Solo el dueño puede eliminar el grupo.'],
-  project: ['proyecto', 'Podrán ver y editar este proyecto y sus tareas. Solo el dueño puede eliminar el proyecto.'],
+  project: ['proyecto', 'Podrán ver y editar este proyecto y sus tareas, o solo los depósitos que elijas. Solo el dueño puede eliminar el proyecto.'],
   task: ['tarea', 'Podrán ver y editar esta tarea.'],
   event: ['evento', 'Lo verán en su agenda y podrán editarlo. Si cambias la hora o el lugar, les llega el cambio.'],
   label: ['etiqueta', 'Verán y podrán editar todos los eventos de esta etiqueta, los de ahora y los que crees después. Tus otras etiquetas siguen siendo privadas.'],
@@ -423,6 +470,7 @@ async function openShareDialog(kind, id) {
   }
   shareTarget = { kind, id };
   shareInviteToken = null;
+  shareScope = null;
   const [word, hint] = shareWhat(kind, id);
   $('#share-title').textContent = `Compartir ${word} «${shareItemName(kind, id)}»`;
   $('#share-hint').textContent = hint;
@@ -431,6 +479,7 @@ async function openShareDialog(kind, id) {
   $('#share-form').reset();
   const mine = isMine(kind, id);
   $('#share-owner-tools').hidden = !mine;
+  if (mine) renderShareScope(); else $('#share-scope').hidden = true;
   const dlg = $('#share-dialog');
   if (!dlg.open) dlg.showModal();
   // Primero se asegura de que esté en el servidor (por si lo acabas de crear)
@@ -456,18 +505,54 @@ function renderMembers(info) {
   const same = (a, b) => a.toLowerCase() === b.toLowerCase();
   const rows = [h('li', null, h('span', { class: 'member-name' }, '👑 ' + displayName(info.owner) + (same(info.owner, me) ? ' (tú)' : '')),
     h('span', { class: 'muted' }, 'dueño'))];
+  const project = shareTarget.kind === 'project' ? projectById(shareTarget.id) : null;
+  const bucketName = (id) => project?.buckets.find((b) => b.id === id)?.name;
   for (const name of info.members) {
     const self = same(name, me);
     const canRemove = info.mine || self;
-    rows.push(h('li', null,
-      h('span', { class: 'member-name' }, '👤 ' + displayName(name) + (self ? ' (tú)' : '')),
-      canRemove ? h('button', {
-        type: 'button', class: 'link-btn danger-link',
-        onclick: () => removeMember(name, self),
-      }, self ? 'Salir' : 'Quitar') : null));
+    const only = info.solo?.[name];
+    const seen = only ? only.map(bucketName).filter(Boolean) : null;
+    const li = h('li', null,
+      h('span', { class: 'member-name' }, '👤 ' + displayName(name) + (self ? ' (tú)' : ''),
+        project ? h('small', { class: 'member-scope' + (only ? ' limited' : '') },
+          only ? (self ? 'solo ves: ' : 'solo ve: ') + (seen.length ? seen.join(', ') : 'depósitos ocultos') : 've todo') : null),
+      h('span', { class: 'member-actions' },
+        project && info.mine && !self ? h('button', { type: 'button', class: 'link-btn',
+          onclick: () => editMemberScope(li, name, only, info) }, 'Qué ve') : null,
+        canRemove ? h('button', {
+          type: 'button', class: 'link-btn danger-link',
+          onclick: () => removeMember(name, self),
+        }, self ? 'Salir' : 'Quitar') : null));
+    rows.push(li);
   }
   if (!info.members.length) rows.push(h('li', { class: 'muted' }, 'Todavía no lo compartes con nadie.'));
   $('#share-members').replaceChildren(...rows);
+}
+
+// El dueño cambia qué depósitos ve una persona que ya está en el proyecto
+function editMemberScope(li, name, only, info) {
+  const project = projectById(shareTarget.id);
+  let choice = only ? [...only] : null;
+  const err = h('p', { class: 'form-error' });
+  const save = h('button', { type: 'button', class: 'btn primary small', onclick: async () => {
+    if (choice && !choice.length) { err.textContent = 'Marca al menos un depósito.'; return; }
+    save.disabled = true;
+    try {
+      renderMembers({ ...(await api('compartir/limite', { ...shareTarget, username: name, soloDepositos: choice })), mine: true });
+      syncNow();
+      showInfo(`✅ Listo: ${displayName(name)} ${choice ? 've solo lo marcado' : 've todo el proyecto'}.`);
+    } catch (e) {
+      err.textContent = e instanceof TypeError ? 'Necesitas internet.' : e.message;
+      save.disabled = false;
+    }
+  } }, 'Guardar');
+  li.classList.add('editing');
+  li.replaceChildren(h('div', { class: 'scope-edit' },
+    h('strong', null, `Qué ve ${displayName(name)}`),
+    scopePicker(project, choice, (v) => { choice = v; err.textContent = ''; }),
+    err,
+    h('div', { class: 'scope-edit-actions' },
+      h('button', { type: 'button', class: 'btn small', onclick: () => renderMembers(info) }, 'Cancelar'), save)));
 }
 
 async function removeMember(name, self) {
@@ -491,8 +576,9 @@ $('#share-form').addEventListener('submit', async (e) => {
   const username = input.value.trim();
   if (!username) return;
   $('#share-error').textContent = '';
+  if (shareScope && !shareScope.length) { $('#share-error').textContent = 'Marca al menos un depósito.'; return; }
   try {
-    renderMembers({ ...(await api('compartir', { ...shareTarget, username })), mine: true });
+    renderMembers({ ...(await api('compartir', { ...shareTarget, username, soloDepositos: shareScope })), mine: true });
     input.value = '';
     syncNow();
     showInfo('✅ Compartido.');
@@ -506,7 +592,7 @@ $('#share-form').addEventListener('submit', async (e) => {
 async function prepareInvite() {
   shareInviteToken = null;
   try {
-    const r = await api('invitar', shareTarget);
+    const r = await api('invitar', { ...shareTarget, soloDepositos: shareScope });
     shareInviteToken = r.token;
     shareInviteInfo = r;
   } catch (err) {
@@ -523,11 +609,20 @@ const appUrl = () => (ON_OLD_ADDRESS ? PUBLIC_URL : location.origin);
 // « del grupo «Ventas»» cuando el proyecto está dentro de un grupo
 const delGrupo = (info) => (info?.grupo ? ` del grupo «${info.grupo}»` : '');
 
+// «Diseño» y «Finanzas»
+const quoteList = (list) => list.map((x) => `«${x}»`).join(', ').replace(/, ([^,]*)$/, ' y $1');
+// "al proyecto «X» del grupo «Y»" o "al depósito «A» del proyecto «X» del grupo «Y»"
+function inviteTarget(info) {
+  const deps = info?.depositos || [];
+  if (deps.length) return `${deps.length === 1 ? 'al depósito' : 'a los depósitos'} ${quoteList(deps)} del proyecto «${info.nombre}»${delGrupo(info)}`;
+  return `${aTipo(info.tipo)} «${info.nombre}»${delGrupo(info)}`;
+}
+
 function inviteMessage() {
   const url = `${appUrl()}/?invitacion=${shareInviteToken}`;
   const what = shareInviteInfo.tipo === 'la etiqueta'
     ? `Te comparto mi agenda «${shareInviteInfo.nombre}» en AgendaX`
-    : `Te invito ${aTipo(shareInviteInfo.tipo)} «${shareInviteInfo.nombre}»${delGrupo(shareInviteInfo)} en AgendaX, mi agenda`;
+    : `Te invito ${inviteTarget(shareInviteInfo)} en AgendaX, mi agenda`;
   return `Hola 👋 ${what}.\n\n` +
     `Abre este enlace, crea tu cuenta con tu celular e instala la app (sirve una sola vez y vence en ${shareInviteInfo.dias} días):\n${url}`;
 }
