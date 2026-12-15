@@ -53,7 +53,11 @@ después nadie más puede registrarse.
 - Aparece en Agenda (Día: bloque del alto de su duración), Hoy y Próximos 7 días;
   no se completa ni cuenta como tarea pendiente.
 - En la Agenda, tocar una etiqueta la esconde o la muestra (también "Tareas").
-- Las etiquetas se guardan en el servidor como piezas `label`, solo de su dueño.
+- Las etiquetas se guardan en el servidor como piezas `label` (id con el usuario,
+  p. ej. `lbl-trabajo-593991234567`, para no chocar entre personas).
+- **Compartir un evento**: 👥 Compartir dentro del evento (celular o WhatsApp).
+- **Compartir una etiqueta**: 👥 en ✏️ Etiquetas; la otra persona ve y edita todos
+  los eventos de esa etiqueta (un evento "cuelga" de su etiqueta en el servidor).
 
 ## Cuentas: celular + nombre
 

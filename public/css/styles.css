@@ -739,3 +739,6 @@ dialog .step-new { font-size: 14px; border-style: dashed; }
   .cal-top .cal-header { flex-basis: 100%; order: 3; }
   .cal-top .filter-row { order: 4; }
 }
+.labels-list .grow { flex: 1; min-width: 0; }
+.labels-list .icon-btn.on { background: var(--primary-soft); }
+.labels-sub { font-size: 14px; margin: 14px 0 0; }

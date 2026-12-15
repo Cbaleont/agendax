@@ -189,11 +189,16 @@ function sanitizeData(d) {
   let labels = (Array.isArray(d.labels) ? d.labels : [])
     .filter((l) => l && typeof l.id === 'string' && typeof l.name === 'string' && l.name.trim())
     .map((l) => ({ id: l.id, name: l.name.trim().slice(0, 40), color: safeColor(l.color) }));
-  if (!labels.length) labels = DEFAULT_LABELS.map((l) => ({ ...l }));
+  if (!labels.length) labels = defaultLabels();
   return { groups, projects, tasks, labels };
 }
 
-// Etiquetas iniciales: con id fijo para que no se dupliquen entre el PC y el celular
+// Etiquetas iniciales. Con cuenta, su id lleva el usuario ("lbl-trabajo-593991234567"): así no se
+// duplican entre el PC y el celular, ni chocan con las de otra persona en el servidor.
+const defaultLabels = () => {
+  const user = typeof syncState !== 'undefined' && syncState?.user;
+  return DEFAULT_LABELS.map((l) => ({ ...l, id: user ? `${l.id}-${user}` : l.id }));
+};
 const DEFAULT_LABELS = [
   { id: 'lbl-trabajo', name: '💼 Trabajo', color: '#2563eb' },
   { id: 'lbl-personal', name: '🏠 Personal', color: '#16a34a' },
@@ -207,6 +212,9 @@ function eventFields(t, isTime, isDate) {
   if (isTime(t.endTime)) out.endTime = t.endTime;
   if (typeof t.location === 'string' && t.location.trim()) out.location = t.location.trim().slice(0, 200);
   if (isDate(t.repeatFrom)) out.repeatFrom = t.repeatFrom;
+  // Nombre y color de la etiqueta, para quien ve el evento compartido sin tener la etiqueta
+  if (typeof t.labelName === 'string' && t.labelName) out.labelName = t.labelName.slice(0, 40);
+  if (typeof t.labelColor === 'string' && /^#[0-9a-f]{6}$/i.test(t.labelColor)) out.labelColor = t.labelColor;
   return out;
 }
 
@@ -457,7 +465,8 @@ const isEvent = (t) => t?.type === 'event';
 // Tareas pendientes (los eventos no son tareas: no se completan ni cuentan)
 const pending = () => data.tasks.filter((t) => !t.done && !isEvent(t));
 const labelById = (id) => data.labels.find((l) => l.id === id);
-const labelColor = (t) => labelById(t.labelId)?.color || '#9ca3af';
+const labelColor = (t) => labelById(t.labelId)?.color || t.labelColor || '#9ca3af';
+const labelName = (t) => labelById(t.labelId)?.name || t.labelName || '';
 const timeRange = (t) => (t.time ? t.time + (t.endTime ? '–' + t.endTime : '') : 'Todo el día');
 
 // Fechas en que ocurre un evento entre "start" y "end" (si se repite, todas sus repeticiones)
@@ -536,10 +545,12 @@ function addTask(fields) {
 
 // Una tarea no guarda datos de evento (y un evento no guarda los vacíos)
 function cleanEventKeys(task) {
-  const keys = ['labelId', 'endTime', 'location', 'repeatFrom'];
+  const keys = ['labelId', 'endTime', 'location', 'repeatFrom', 'labelName', 'labelColor'];
   if (task.type !== 'event') { delete task.type; keys.forEach((k) => delete task[k]); return; }
   for (const k of keys) if (task[k] === '' || task[k] == null) delete task[k];
   if (task.labelId === undefined) task.labelId = '';
+  const label = labelById(task.labelId);
+  if (label) { task.labelName = label.name; task.labelColor = label.color; }
 }
 
 function updateTask(id, fields) {
@@ -838,7 +849,6 @@ function renderHeader() {
 
 // Tarjeta de un evento: sin cuadro para completar; color e ícono de su etiqueta
 function eventItem(task) {
-  const label = labelById(task.labelId);
   const li = h('li', { class: 'task event-card' },
     h('span', { class: 'event-dot', 'aria-hidden': 'true' }, '📅'),
     h('div', { class: 'task-body', onclick: () => openTaskDialog(task.id) },
@@ -846,9 +856,11 @@ function eventItem(task) {
       task.notes ? h('div', { class: 'task-notes' }, task.notes) : null,
       h('div', { class: 'task-meta' },
         h('span', { class: 'chip' }, '🕒 ' + timeRange(task)),
-        label ? h('span', { class: 'chip label-chip' }, h('span', { class: 'label-swatch' }), label.name) : null,
+        labelName(task) ? h('span', { class: 'chip label-chip' }, h('span', { class: 'label-swatch' }), labelName(task)) : null,
         task.location ? h('span', { class: 'chip' }, '📍 ' + task.location) : null,
         task.repeat ? h('span', { class: 'chip', title: describeRepeat(task.repeat) }, '🔁 ' + shortRepeat(task.repeat)) : null,
+        isMine('task', task.id) ? null : h('span', { class: 'chip shared-chip', title: 'Creado por ' + ownerOf('task', task.id) }, '✍️ ' + ownerOf('task', task.id)),
+        isMine('task', task.id) && itemMeta('task', task.id)?.shared ? h('span', { class: 'chip shared-chip' }, '👥 Compartido') : null,
         reminderChip(task))));
   li.style.setProperty('--label', labelColor(task));
   return li;
@@ -1402,7 +1414,10 @@ function weekStartOf(ds) {
 // Etiquetas (y "Tareas") que el usuario escondió en la Agenda
 const AGENDA_HIDDEN_KEY = 'agendax-agenda-ocultas';
 let agendaHidden = new Set((() => { try { return JSON.parse(localStorage.getItem(AGENDA_HIDDEN_KEY)) || []; } catch { return []; } })());
-const shownInAgenda = (t) => (isEvent(t) ? !agendaHidden.has(t.labelId || 'none') : !agendaHidden.has('tasks'));
+// Grupo del filtro: su etiqueta; "others" si es un evento que te compartieron con una etiqueta que no tienes
+const filterKey = (t) => (!isEvent(t) ? 'tasks' : labelById(t.labelId) ? t.labelId
+  : t.labelId && !isMine('task', t.id) ? 'others' : 'none');
+const shownInAgenda = (t) => !agendaHidden.has(filterKey(t));
 function toggleAgendaFilter(key) {
   if (agendaHidden.has(key)) agendaHidden.delete(key); else agendaHidden.add(key);
   localStorage.setItem(AGENDA_HIDDEN_KEY, JSON.stringify([...agendaHidden]));
@@ -1450,7 +1465,6 @@ function ghostItem(task) {
 function agendaChip({ task, ghost }, showTime = true) {
   const event = isEvent(task);
   const project = projectById(task.projectId);
-  const label = event ? labelById(task.labelId) : null;
   const el = h('div', {
     class: 'ag-item' + (task.done ? ' done' : '') + (ghost ? ' ghost' : '') + (event ? ' is-event' : ''),
     title: ghost ? 'Repetición futura: abre la tarea actual de la serie' : task.title,
@@ -1467,7 +1481,8 @@ function agendaChip({ task, ghost }, showTime = true) {
       event ? h('span', { class: 'ag-time' }, timeRange(task))
         : showTime && task.time ? h('span', { class: 'ag-time' }, task.time) : null,
       h('span', { class: 'ag-title' }, task.title),
-      event ? h('span', { class: 'ag-project' }, [label?.name, task.location && '📍 ' + task.location].filter(Boolean).join(' · '))
+      event ? h('span', { class: 'ag-project' }, [labelName(task), task.location && '📍 ' + task.location,
+        !isMine('task', task.id) && '✍️ ' + ownerOf('task', task.id)].filter(Boolean).join(' · '))
         : project ? h('span', { class: 'ag-project' }, project.name) : null));
   el.style.borderLeftColor = event ? labelColor(task) : project?.color || '';
   if (event) el.style.setProperty('--label', labelColor(task));
@@ -1511,8 +1526,9 @@ function agendaHeader() {
       h('button', { class: 'icon-btn', 'aria-label': `${label} siguiente`, onclick: () => moveAgenda(1) }, '›')),
     h('div', { class: 'filter-row', role: 'group', 'aria-label': 'Qué mostrar' },
       chip('tasks', '📋 Tareas', 'var(--muted)'),
-      ...data.labels.map((l) => chip(l.id, l.name, l.color)),
-      data.tasks.some((t) => isEvent(t) && !labelById(t.labelId)) ? chip('none', 'Sin etiqueta', '#9ca3af') : null,
+      ...labelsInOrder().map((l) => chip(l.id, labelTitle(l), l.color)),
+      data.tasks.some((t) => filterKey(t) === 'others') ? chip('others', '👥 Compartidos conmigo', '#9ca3af') : null,
+      data.tasks.some((t) => filterKey(t) === 'none') ? chip('none', 'Sin etiqueta', '#9ca3af') : null,
       h('button', { type: 'button', class: 'link-btn', onclick: openLabelsDialog }, '✏️ Etiquetas')));
 }
 
@@ -1752,7 +1768,7 @@ function openTaskDialog(id, defaults = {}) {
   $('#step-new').value = '';
   renderStepsEditor();
   $('#btn-delete-task').hidden = !task;
-  $('#btn-share-task').hidden = !task || isEvent(task);
+  $('#btn-share-task').hidden = !task;
 
   taskDialog.showModal();
   taskForm.elements.title.focus();
@@ -1882,7 +1898,7 @@ function setDialogType(type, editing = !!editingTaskId) {
 function fillLabelSelect(selected) {
   const sel = taskForm.elements.labelId;
   sel.replaceChildren(h('option', { value: '' }, 'Sin etiqueta'),
-    ...data.labels.map((l) => h('option', { value: l.id }, l.name)));
+    ...labelsInOrder().map((l) => h('option', { value: l.id }, labelTitle(l))));
   sel.value = labelById(selected) ? selected : '';
   paintLabelSelect();
 }
@@ -1897,8 +1913,13 @@ taskForm.querySelectorAll('.type-switch button').forEach((b) =>
 
 // ---------- Ventana de etiquetas ----------
 let editingLabels = [];
+// Nombre de una etiqueta para mostrar (si es de otra persona: "💼 Trabajo · de Ana")
+// Primero tus etiquetas y después las que te compartieron
+const labelsInOrder = () => [...data.labels].sort((a, b) => isMine('label', b.id) - isMine('label', a.id));
+const labelTitle = (l) => (isMine('label', l.id) ? l.name : `${l.name} · de ${ownerOf('label', l.id)}`);
+
 function openLabelsDialog() {
-  editingLabels = data.labels.map((l) => ({ ...l }));
+  editingLabels = data.labels.filter((l) => isMine('label', l.id)).map((l) => ({ ...l }));
   $('#labels-error').textContent = '';
   renderLabelsEditor();
   $('#labels-dialog').showModal();
@@ -1919,8 +1940,44 @@ function renderLabelsEditor() {
         renderLabelsEditor();
       },
     }, '🗑️');
-    return h('li', null, color, name, h('span', { class: 'muted small' }, used ? String(used) : ''), del);
+    const share = h('button', {
+      type: 'button', class: 'icon-btn small', 'aria-label': 'Compartir etiqueta', title: 'Compartir esta etiqueta',
+      onclick: () => {
+        if (!l.name.trim()) { $('#labels-error').textContent = 'Escribe primero el nombre de la etiqueta.'; return; }
+        if (!applyLabels()) return;
+        openShareDialog('label', l.id);
+      },
+    }, '👥');
+    if (isShared('label', l.id)) share.classList.add('on');
+    return h('li', null, color, name, h('span', { class: 'muted small' }, used ? String(used) : ''), share, del);
   }));
+  // Etiquetas que otras personas compartieron contigo
+  const shared = data.labels.filter((l) => !isMine('label', l.id));
+  $('#labels-shared').hidden = !shared.length;
+  $('#labels-shared-list').replaceChildren(...shared.map((l) => {
+    const li = h('li', null, h('span', { class: 'label-swatch' }), h('span', { class: 'grow' }, labelTitle(l)),
+      h('button', { type: 'button', class: 'btn small', onclick: () => { $('#labels-dialog').close(); openShareDialog('label', l.id); } }, 'Ver / salir'));
+    li.style.setProperty('--label', l.color);
+    return li;
+  }));
+}
+
+// Guarda lo editado en la ventana de etiquetas (sin tocar las que te compartieron)
+function applyLabels() {
+  const clean = editingLabels.filter((l) => l.name.trim()).map((l) => ({ id: l.id, name: l.name.trim().slice(0, 40), color: safeColor(l.color) }));
+  if (!clean.length) { $('#labels-error').textContent = 'Necesitas al menos una etiqueta con nombre.'; return false; }
+  data.labels = [...clean, ...data.labels.filter((l) => !isMine('label', l.id))];
+  for (const t of data.tasks) {
+    if (!isEvent(t) || !t.labelId || !isMine('task', t.id)) continue;
+    const l = labelById(t.labelId);
+    if (!l) t.labelId = '';
+    if (l) { t.labelName = l.name; t.labelColor = l.color; }
+  }
+  saveData();
+  $('#labels-dialog').close();
+  if (taskDialog.open) fillLabelSelect(taskForm.elements.labelId.value);
+  render();
+  return true;
 }
 $('#btn-add-label').addEventListener('click', () => {
   if (editingLabels.length >= 20) return;
@@ -1930,14 +1987,7 @@ $('#btn-add-label').addEventListener('click', () => {
 });
 $('#labels-form').addEventListener('submit', (e) => {
   e.preventDefault();
-  const clean = editingLabels.filter((l) => l.name.trim()).map((l) => ({ id: l.id, name: l.name.trim().slice(0, 40), color: safeColor(l.color) }));
-  if (!clean.length) { $('#labels-error').textContent = 'Necesitas al menos una etiqueta con nombre.'; return; }
-  data.labels = clean;
-  for (const t of data.tasks) if (isEvent(t) && t.labelId && !labelById(t.labelId)) t.labelId = '';
-  saveData();
-  $('#labels-dialog').close();
-  if (taskDialog.open) fillLabelSelect(taskForm.elements.labelId.value);
-  render();
+  applyLabels();
 });
 $('#btn-labels').addEventListener('click', openLabelsDialog);
 

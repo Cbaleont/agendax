@@ -39,7 +39,7 @@ const REGISTRO_CODIGO = process.env.REGISTRO_CODIGO || '';
 const COOKIE = 'agx_sesion';
 const SESSION_DAYS = 180;
 const KINDS = new Set(['group', 'project', 'task', 'label']);   // label: etiquetas de eventos (solo del dueño)
-const SHARE_KINDS = new Set(['group', 'project', 'task']);
+const SHARE_KINDS = new Set(['group', 'project', 'task', 'label']);
 const MAX_ITEM_BYTES = 20_000;      // una tarea con notas largas y 50 pasos cabe de sobra
 const MAX_CHANGES = 5_000;          // cambios por envío
 
@@ -145,6 +145,10 @@ db.exec(`
   if (!userCols.includes('last_seen')) db.exec('ALTER TABLE users ADD COLUMN last_seen INTEGER');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_phone ON users (phone) WHERE phone IS NOT NULL');
 }
+// Los eventos cuelgan de su etiqueta (los guardados antes colgaban de "sin proyecto")
+db.exec(`UPDATE items SET parent_id = coalesce(json_extract(data, '$.labelId'), '')
+         WHERE kind = 'task' AND json_extract(data, '$.type') = 'event'
+           AND parent_id <> coalesce(json_extract(data, '$.labelId'), '')`);
 
 const q = {
   userByName: db.prepare('SELECT id, username, pass_hash FROM users WHERE username = ?'),
@@ -183,13 +187,16 @@ const q = {
     vp(id) AS (
       SELECT id FROM items WHERE kind = 'project' AND (owner_id = :u OR (parent_id <> '' AND parent_id IN vg))
       UNION SELECT id FROM shares WHERE kind = 'project' AND user_id = :u),
+    vl(id) AS (
+      SELECT id FROM items WHERE kind = 'label' AND owner_id = :u
+      UNION SELECT id FROM shares WHERE kind = 'label' AND user_id = :u),
     vt(id) AS (
-      SELECT id FROM items WHERE kind = 'task' AND (owner_id = :u OR (parent_id <> '' AND parent_id IN vp))
+      SELECT id FROM items WHERE kind = 'task' AND (owner_id = :u OR (parent_id <> '' AND (parent_id IN vp OR parent_id IN vl)))
       UNION SELECT id FROM shares WHERE kind = 'task' AND user_id = :u)
     SELECT 'group' AS kind, id FROM vg UNION ALL
     SELECT 'project', id FROM vp UNION ALL
     SELECT 'task', id FROM vt UNION ALL
-    SELECT 'label', id FROM items WHERE kind = 'label' AND owner_id = :u`),
+    SELECT 'label', id FROM vl`),
   usernames: db.prepare('SELECT id, username FROM users'),
   liveTasks: db.prepare("SELECT id, owner_id, parent_id, data FROM items WHERE kind = 'task' AND deleted = 0"),
   othersItems: db.prepare('SELECT id, owner_id, parent_id, data FROM items WHERE kind = ? AND owner_id <> ? AND deleted = 0'),
@@ -424,13 +431,19 @@ function visibleSet(userId) {
 }
 // El grupo de un proyecto o el proyecto de una tarea (lo dice la propia pieza)
 function parentOf(kind, data) {
-  const v = kind === 'project' ? data?.groupId : kind === 'task' ? data?.projectId : '';
+  // Un evento cuelga de su etiqueta (si compartes la etiqueta, se ven sus eventos)
+  const v = kind === 'project' ? data?.groupId
+    : kind === 'task' ? (data?.type === 'event' ? data?.labelId : data?.projectId) : '';
   return typeof v === 'string' && v.length <= 64 ? v : '';
 }
 const itemName = (row) => {
   try { const d = JSON.parse(row.data); return String(d.name || d.title || '').slice(0, 80); } catch { return ''; }
 };
-const KIND_LABEL = { group: 'el grupo', project: 'el proyecto', task: 'la tarea' };
+const KIND_LABEL = { group: 'el grupo', project: 'el proyecto', task: 'la tarea', label: 'la etiqueta' };
+const kindLabel = (row) => {
+  if (row.kind === 'task') { try { if (JSON.parse(row.data).type === 'event') return 'el evento'; } catch { /* nada */ } }
+  return KIND_LABEL[row.kind];
+};
 
 // Un proyecto se entrega sin los depósitos ocultos para esa persona
 function withoutHidden(r, hiddenBuckets) {
@@ -679,7 +692,7 @@ app.post('/api/invitar', needUser, authLimit2(), (req, res) => {
   const now = Date.now();
   q.purgeInvites.run(now);
   q.addInvite.run(sha256(token), req.user.id, row.kind, row.id, now, now + INVITE_DAYS * 864e5);
-  res.json({ token, dias: INVITE_DAYS, nombre: itemName(row), tipo: KIND_LABEL[row.kind] });
+  res.json({ token, dias: INVITE_DAYS, nombre: itemName(row), tipo: kindLabel(row) });
 });
 
 function readInvite(token) {
@@ -696,7 +709,7 @@ const INVITE_GONE = 'Esta invitación ya se usó o venció. Pide a quien te invi
 app.post('/api/invitacion/ver', authLimit, (req, res) => {
   const found = readInvite(req.body?.token);
   if (!found) return res.status(404).json({ error: INVITE_GONE });
-  res.json({ de: found.inv.from_name, tipo: KIND_LABEL[found.row.kind], nombre: itemName(found.row) });
+  res.json({ de: found.inv.from_name, tipo: kindLabel(found.row), nombre: itemName(found.row) });
 });
 
 function acceptInvite(token, userId) {
@@ -705,7 +718,7 @@ function acceptInvite(token, userId) {
   if (found.row.owner_id === userId) return { error: 'Esta invitación la creaste tú: mándala a la otra persona.' };
   if (!q.useInvite.run(userId, Date.now(), sha256(token)).changes) return { error: INVITE_GONE };
   changeShare(found.row, userId, true);
-  return { ok: true, de: found.inv.from_name, tipo: KIND_LABEL[found.row.kind], nombre: itemName(found.row) };
+  return { ok: true, de: found.inv.from_name, tipo: kindLabel(found.row), nombre: itemName(found.row) };
 }
 
 app.post('/api/invitacion/aceptar', needUser, (req, res) => {

@@ -106,9 +106,13 @@
   <dialog id="labels-dialog">
     <form id="labels-form">
       <h2>🏷️ Etiquetas de eventos</h2>
-      <p class="hint">Sirven para distinguir tus eventos (trabajo, personal, social…) por color.</p>
+      <p class="hint">Sirven para distinguir tus eventos (trabajo, personal, social…) por color. Con 👥 compartes todos los eventos de una etiqueta.</p>
       <ul class="labels-list" id="labels-list"></ul>
       <button type="button" class="btn small" id="btn-add-label">＋ Nueva etiqueta</button>
+      <div id="labels-shared" hidden>
+        <h3 class="labels-sub">👥 Compartidas contigo</h3>
+        <ul class="labels-list" id="labels-shared-list"></ul>
+      </div>
       <p class="form-error" id="labels-error" role="alert"></p>
       <div class="dialog-actions">
         <span class="spacer"></span>

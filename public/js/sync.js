@@ -55,7 +55,8 @@ function toItems(d) {
   d.projects.forEach((p, pos) => items.set('project:' + p.id,
     { kind: 'project', id: p.id, data: keepOwnerView('project', p.id, { ...p, pos }) }));
   d.tasks.forEach((t) => items.set('task:' + t.id, { kind: 'task', id: t.id, data: t }));
-  (d.labels || []).forEach((l, pos) => items.set('label:' + l.id, { kind: 'label', id: l.id, data: { ...l, pos } }));
+  (d.labels || []).forEach((l, pos) => items.set('label:' + l.id,
+    { kind: 'label', id: l.id, data: keepOwnerView('label', l.id, { ...l, pos }) }));
   return items;
 }
 
@@ -69,8 +70,9 @@ function fromItems(items) {
     else if (it.kind === 'task') tasks.push(it.data);
   }
   const byPos = (a, b) => (a.pos ?? 0) - (b.pos ?? 0) || String(a.name).localeCompare(String(b.name));
-  return sanitizeData({ groups: groups.sort(byPos), projects: projects.sort(byPos), tasks, labels: labels.sort(byPos) })
-    || { groups: [], projects: [], tasks: [], labels: DEFAULT_LABELS.map((l) => ({ ...l })) };
+  return sanitizeData({ groups: groups.sort(byPos), projects: projects.sort(byPos), tasks,
+    labels: labels.sort((a, b) => isMine('label', b.id) - isMine('label', a.id) || byPos(a, b)) })
+    || { groups: [], projects: [], tasks: [], labels: defaultLabels() };
 }
 
 async function api(path, body) {
@@ -98,12 +100,47 @@ function syncSoon() {
   syncTimer = setTimeout(syncNow, SYNC_DELAY_MS);
 }
 
+// Las etiquetas iniciales ("lbl-trabajo") pasan a llevar el usuario ("lbl-trabajo-593…"),
+// para no chocar en el servidor con las etiquetas de otra persona.
+function ownLabelIds() {
+  const user = syncState?.user;
+  if (!user) return;
+  const base = new Map(DEFAULT_LABELS.map((l) => [l.id, l]));
+  const fix = (id) => (base.has(id) ? `${id}-${user}` : id);
+  let changed = false;
+  const seen = new Set(), labels = [];
+  for (const l of data.labels) {
+    const id = isMine('label', l.id) ? fix(l.id) : l.id;
+    if (id !== l.id) changed = true;
+    if (seen.has(id)) { changed = true; continue; }
+    seen.add(id);
+    labels.push(id === l.id ? l : { ...l, id });
+  }
+  for (const t of data.tasks) {
+    if (!isEvent(t) || !base.has(t.labelId) || !isMine('task', t.id)) continue;
+    const def = base.get(t.labelId);
+    t.labelId = fix(t.labelId);
+    changed = true;
+    if (!seen.has(t.labelId)) { seen.add(t.labelId); labels.push({ ...def, id: t.labelId }); }
+  }
+  // Si solo tienes etiquetas que te compartieron, se agregan las tuyas de siempre
+  if (!labels.some((l) => isMine('label', l.id))) {
+    const own = defaultLabels().filter((l) => !seen.has(l.id));
+    if (own.length) { labels.unshift(...own); changed = true; }
+  }
+  if (!changed) return;
+  data.labels = labels;
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  render();
+}
+
 async function syncNow() {
   if (!syncState) return;
   if (syncRunning) { syncAgain = true; return; }
   syncRunning = true;
   setSyncStatus('working');
   try {
+    ownLabelIds();
     const before = toItems(data);
     const beforeJson = new Map([...before].map(([k, v]) => [k, JSON.stringify(v.data)]));
     const changes = [];
@@ -364,11 +401,17 @@ const SHARE_WHAT = {
   group: ['grupo', 'Podrán ver y editar este grupo, sus proyectos y sus tareas. Solo el dueño puede eliminar el grupo.'],
   project: ['proyecto', 'Podrán ver y editar este proyecto y sus tareas. Solo el dueño puede eliminar el proyecto.'],
   task: ['tarea', 'Podrán ver y editar esta tarea.'],
+  event: ['evento', 'Lo verán en su agenda y podrán editarlo. Si cambias la hora o el lugar, les llega el cambio.'],
+  label: ['etiqueta', 'Verán y podrán editar todos los eventos de esta etiqueta, los de ahora y los que crees después. Tus otras etiquetas siguen siendo privadas.'],
 };
+// "tarea" o "evento" (un evento se guarda como una tarea especial)
+const shareWhat = (kind, id) =>
+  SHARE_WHAT[kind === 'task' && isEvent(data.tasks.find((t) => t.id === id)) ? 'event' : kind];
 
 function shareItemName(kind, id) {
   if (kind === 'group') return groupById(id)?.name || '';
   if (kind === 'project') return projectById(id)?.name || '';
+  if (kind === 'label') return labelById(id)?.name || '';
   return data.tasks.find((t) => t.id === id)?.title || '';
 }
 
@@ -379,7 +422,7 @@ async function openShareDialog(kind, id) {
   }
   shareTarget = { kind, id };
   shareInviteToken = null;
-  const [word, hint] = SHARE_WHAT[kind];
+  const [word, hint] = shareWhat(kind, id);
   $('#share-title').textContent = `Compartir ${word} «${shareItemName(kind, id)}»`;
   $('#share-hint').textContent = hint;
   $('#share-error').textContent = '';
@@ -429,7 +472,7 @@ function renderMembers(info) {
 async function removeMember(name, self) {
   const { kind, id } = shareTarget;
   const msg = self
-    ? `¿Salir? Dejarás de ver ${SHARE_WHAT[kind][0] === 'tarea' ? 'esta tarea' : 'este ' + SHARE_WHAT[kind][0]} en tus dispositivos.`
+    ? `¿Salir? Dejarás de ver ${['tarea', 'etiqueta'].includes(shareWhat(kind, id)[0]) ? 'esta ' : 'este '}${shareWhat(kind, id)[0]} en tus dispositivos.`
     : `¿Quitar a ${displayName(name)}? Dejará de verlo en sus dispositivos.`;
   if (!confirm(msg)) return;
   try {
@@ -478,7 +521,10 @@ const appUrl = () => (ON_OLD_ADDRESS ? PUBLIC_URL : location.origin);
 
 function inviteMessage() {
   const url = `${appUrl()}/?invitacion=${shareInviteToken}`;
-  return `Hola 👋 Te invito ${aTipo(shareInviteInfo.tipo)} «${shareInviteInfo.nombre}» en AgendaX, mi agenda de tareas.\n\n` +
+  const what = shareInviteInfo.tipo === 'la etiqueta'
+    ? `Te comparto mi agenda «${shareInviteInfo.nombre}» en AgendaX`
+    : `Te invito ${aTipo(shareInviteInfo.tipo)} «${shareInviteInfo.nombre}» en AgendaX, mi agenda`;
+  return `Hola 👋 ${what}.\n\n` +
     `Abre este enlace, crea tu cuenta con tu celular e instala la app (sirve una sola vez y vence en ${shareInviteInfo.dias} días):\n${url}`;
 }
 
