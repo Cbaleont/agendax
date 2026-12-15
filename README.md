@@ -197,3 +197,11 @@ hace falta un servidor de notificaciones push (paso de sincronización).
 - Botón **Unirse a Zoom/Meet/Teams…** en las tarjetas, la Agenda y el recordatorio
   (también en la notificación del sistema: acción `join` en `sw.js`).
 - Los enlaces https en Notas se pueden tocar. Todo enlace se revisa otra vez al mostrarlo.
+
+## Buscar a la persona al compartir
+
+- **Personas frecuentes**: botones con quienes ya compartes algo (un toque y se agregan).
+- **📇 Elegir de mis contactos**: Contact Picker del navegador (Chrome en Android). Solo llega el contacto elegido.
+- Al escribir o elegir un número, `/api/compartir/buscar` dice si ya usa AgendaX (solo para el dueño de lo
+  que se comparte, con límite de 40 consultas cada 15 min). Si no la usa: invitar por WhatsApp
+  directo a ese número (`wa.me/<número>`).

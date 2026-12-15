@@ -186,12 +186,15 @@
       <ul class="share-members" id="share-members"></ul>
       <div id="share-owner-tools">
         <div id="share-scope" class="share-scope" hidden></div>
-        <label>Agregar a alguien que ya usa AgendaX
+        <div class="frequent" id="share-frequent" hidden></div>
+        <label>Agregar por su celular
           <span class="share-add">
             <input name="username" maxlength="40" type="tel" inputmode="tel" autocomplete="off" placeholder="Su celular (ej.: 0991234567)">
             <button type="submit" class="btn">Agregar</button>
           </span>
         </label>
+        <button type="button" class="btn small contacts-btn" id="share-contacts" hidden>📇 Elegir de mis contactos</button>
+        <div class="share-lookup" id="share-lookup" role="status"></div>
         <p class="share-or">¿Aún no usa AgendaX? Mándale una invitación:</p>
         <div class="share-invite">
           <button type="button" class="btn whatsapp" id="share-whatsapp">Invitar por WhatsApp</button>

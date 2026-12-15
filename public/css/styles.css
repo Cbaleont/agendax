@@ -833,3 +833,18 @@ body.selecting .content { padding-bottom: 90px; }
 .meeting-preview:empty { display: none; }
 .note-link { color: var(--primary); text-decoration: underline; word-break: break-all; }
 .toast-actions a.btn { text-decoration: none; }
+
+/* ===== Buscar persona al compartir ===== */
+.frequent { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+.frequent[hidden] { display: none; }
+.frequent-title { font-size: 13px; color: var(--muted); }
+.frequent-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.person-chip {
+  border: 1px solid var(--border); background: var(--surface, #fff); border-radius: 999px;
+  padding: 5px 12px; font-size: 13px; cursor: pointer; color: var(--text);
+}
+.person-chip:hover { border-color: var(--primary); color: var(--primary); }
+.contacts-btn { align-self: flex-start; margin-top: 6px; }
+.share-lookup { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; font-size: 13px; }
+.share-lookup:empty { display: none; }
+.lookup-ok { color: #15803d; }

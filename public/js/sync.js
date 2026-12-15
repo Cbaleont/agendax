@@ -481,6 +481,7 @@ async function openShareDialog(kind, id) {
   const mine = isMine(kind, id);
   $('#share-owner-tools').hidden = !mine;
   if (mine) renderShareScope(); else $('#share-scope').hidden = true;
+  resetShareHelpers();
   const dlg = $('#share-dialog');
   if (!dlg.open) dlg.showModal();
   // Primero se asegura de que esté en el servidor (por si lo acabas de crear)
@@ -501,12 +502,93 @@ async function openShareTasksDialog(ids) {
   $('#share-form').reset();
   $('#share-scope').hidden = true;
   $('#share-owner-tools').hidden = false;
+  resetShareHelpers();
   $('#share-members').replaceChildren(...tasks.map((t) => h('li', null, h('span', { class: 'member-name' }, '📌 ' + t.title))));
   const dlg = $('#share-dialog');
   if (!dlg.open) dlg.showModal();
   await syncNow();
   prepareInvite();
 }
+
+/* ----- Buscar a la persona: contactos, "¿ya usa AgendaX?" y frecuentes ----- */
+const canPickContacts = 'contacts' in navigator && typeof navigator.contacts?.select === 'function';
+let lookupTimer = null, lookupSeq = 0, currentMembers = [];
+const lookupTarget = () => (shareTarget.kind === 'tasks' ? { ids: shareTarget.ids } : { kind: shareTarget.kind, id: shareTarget.id });
+
+function resetShareHelpers() {
+  $('#share-contacts').hidden = !canPickContacts;
+  $('#share-lookup').replaceChildren();
+  currentMembers = [];
+  renderFrequent();
+}
+
+// Personas con las que ya compartes algo (un toque y se agregan)
+function renderFrequent() {
+  const me = syncState?.user || '';
+  const names = syncState?.names || {};
+  const people = Object.keys(names)
+    .filter((u) => u !== me && !currentMembers.some((m) => m.toLowerCase() === u.toLowerCase()))
+    .sort((a, b) => displayName(a).localeCompare(displayName(b))).slice(0, 12);
+  const box = $('#share-frequent');
+  box.hidden = !people.length;
+  box.replaceChildren(h('span', { class: 'frequent-title' }, 'Personas frecuentes'),
+    h('div', { class: 'frequent-list' }, people.map((u) => h('button', {
+      type: 'button', class: 'person-chip', title: 'Agregar a ' + displayName(u),
+      onclick: () => { const input = $('#share-form').elements.username; input.value = u; $('#share-form').requestSubmit(); },
+    }, '＋ ' + displayName(u)))));
+}
+
+// Revisa el número escrito: si ya usa AgendaX se agrega; si no, se le invita por WhatsApp directo
+async function lookupPhone() {
+  const input = $('#share-form').elements.username;
+  const text = input.value.trim();
+  const box = $('#share-lookup');
+  const digits = text.replace(/\D/g, '');
+  if (digits.length < 9) { box.replaceChildren(); return; }
+  const seq = ++lookupSeq;
+  try {
+    const r = await api('compartir/buscar', { ...lookupTarget(), phone: text });
+    if (seq !== lookupSeq) return;
+    if (!r.valid) { box.replaceChildren(h('span', { class: 'muted' }, 'Revisa el número (ej.: 0991234567).')); return; }
+    if (r.self) { box.replaceChildren(h('span', { class: 'muted' }, 'Ese número es el tuyo.')); return; }
+    if (r.found) {
+      box.replaceChildren(h('span', { class: 'lookup-ok' }, `✅ ${r.name} ya usa AgendaX. Toca `, h('strong', null, 'Agregar'), '.'));
+      return;
+    }
+    box.replaceChildren(h('span', { class: 'muted' }, 'Aún no usa AgendaX.'),
+      h('button', { type: 'button', class: 'btn whatsapp small', onclick: () => inviteToPhone(r.phone) }, '💬 Invitar por WhatsApp a este número'));
+  } catch (err) {
+    if (seq === lookupSeq) box.replaceChildren(h('span', { class: 'muted' }, err instanceof TypeError ? 'Sin internet para revisar el número.' : err.message));
+  }
+}
+
+// Abre el chat de WhatsApp con ese número y el mensaje de invitación ya escrito
+function inviteToPhone(phone) {
+  if (!shareInviteToken) { $('#share-error').textContent = 'Preparando el enlace… intenta de nuevo en un momento.'; return; }
+  window.open(`https://wa.me/${phone}?text=${encodeURIComponent(inviteMessage())}`, '_blank', 'noopener');
+  showInfo('Se abrió WhatsApp con esa persona: solo toca enviar.');
+  $('#share-form').elements.username.value = '';
+  $('#share-lookup').replaceChildren();
+  prepareInvite();     // cada enlace sirve para una persona
+}
+
+$('#share-form').elements.username.addEventListener('input', () => {
+  clearTimeout(lookupTimer);
+  lookupTimer = setTimeout(lookupPhone, 600);
+});
+
+$('#share-contacts').addEventListener('click', async () => {
+  try {
+    const [c] = await navigator.contacts.select(['name', 'tel'], { multiple: false });
+    if (!c) return;
+    const tel = (c.tel || []).find(Boolean);
+    if (!tel) { $('#share-error').textContent = 'Ese contacto no tiene número de celular.'; return; }
+    const input = $('#share-form').elements.username;
+    input.value = tel;
+    $('#share-error').textContent = '';
+    lookupPhone();
+  } catch { /* cerraste la agenda sin elegir */ }
+});
 
 async function loadMembers() {
   const { kind, id } = shareTarget;
@@ -521,6 +603,8 @@ async function loadMembers() {
 
 function renderMembers(info) {
   learnNames(info.names);
+  currentMembers = [info.owner, ...info.members];
+  renderFrequent();
   const me = syncState?.user || '';
   const same = (a, b) => a.toLowerCase() === b.toLowerCase();
   const rows = [h('li', null, h('span', { class: 'member-name' }, '👑 ' + displayName(info.owner) + (same(info.owner, me) ? ' (tú)' : '')),
@@ -614,6 +698,7 @@ $('#share-form').addEventListener('submit', async (e) => {
   try {
     renderMembers({ ...(await api('compartir', { ...shareTarget, username, soloDepositos: shareScope })), mine: true });
     input.value = '';
+    $('#share-lookup').replaceChildren();
     syncNow();
     showInfo('✅ Compartido.');
   } catch (err) {

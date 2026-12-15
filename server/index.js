@@ -748,6 +748,34 @@ function setLimit(row, userId, only) {
   q.setAccessRev.run(rev, userId);
 }
 
+// ¿Este número ya usa AgendaX? Solo para quien comparte algo suyo, y con límite de consultas,
+// para que nadie pueda averiguar números al azar.
+const lookupLimit = rateLimit({
+  windowMs: 15 * 60 * 1000, limit: 40, standardHeaders: 'draft-8', legacyHeaders: false,
+  message: { error: 'Demasiadas búsquedas. Espera unos minutos.' },
+});
+app.post('/api/compartir/buscar', needUser, lookupLimit, (req, res) => {
+  let owns = false;
+  if (Array.isArray(req.body?.ids)) {
+    owns = req.body.ids.length > 0 && req.body.ids.length <= MAX_TASKS_SHARE && req.body.ids.every((id) => {
+      const r = typeof id === 'string' && q.item.get('task', id);
+      return r && !r.deleted && r.owner_id === req.user.id;
+    });
+  } else {
+    const { kind, id } = req.body || {};
+    const r = SHARE_KINDS.has(kind) && typeof id === 'string' && q.item.get(kind, id);
+    owns = !!r && !r.deleted && r.owner_id === req.user.id;
+  }
+  if (!owns) return res.status(403).json({ error: 'Solo puedes buscar personas para compartir algo tuyo.' });
+  const phone = normalizePhone(typeof req.body.phone === 'string' ? req.body.phone : '');
+  if (!phone) return res.json({ valid: false });
+  const u = q.userByPhone.get(phone);
+  if (!u) return res.json({ valid: true, found: false, phone });
+  if (u.id === req.user.id) return res.json({ valid: true, found: true, self: true, phone });
+  const name = displayNamesOf([u.username])[u.username] || u.username;
+  res.json({ valid: true, found: true, phone, username: u.username, name });
+});
+
 app.post('/api/compartir/miembros', needUser, (req, res) => {
   const row = readTarget(req, res);
   if (!row) return;
