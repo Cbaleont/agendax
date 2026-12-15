@@ -440,6 +440,16 @@ function parentOf(kind, data) {
 const itemName = (row) => {
   try { const d = JSON.parse(row.data); return String(d.name || d.title || '').slice(0, 80); } catch { return ''; }
 };
+// Nombre del grupo al que pertenece un proyecto (para el mensaje de invitación)
+const groupOfProjectQ = db.prepare("SELECT data FROM items WHERE kind = 'group' AND id = ? AND deleted = 0");
+const groupName = (row) => {
+  if (row.kind !== 'project') return '';
+  try {
+    const gid = JSON.parse(row.data).groupId;
+    const g = gid && groupOfProjectQ.get(gid);
+    return g ? itemName(g) : '';
+  } catch { return ''; }
+};
 const KIND_LABEL = { group: 'el grupo', project: 'el proyecto', task: 'la tarea', label: 'la etiqueta' };
 const kindLabel = (row) => {
   if (row.kind === 'task') { try { if (JSON.parse(row.data).type === 'event') return 'el evento'; } catch { /* nada */ } }
@@ -693,7 +703,7 @@ app.post('/api/invitar', needUser, authLimit2(), (req, res) => {
   const now = Date.now();
   q.purgeInvites.run(now);
   q.addInvite.run(sha256(token), req.user.id, row.kind, row.id, now, now + INVITE_DAYS * 864e5);
-  res.json({ token, dias: INVITE_DAYS, nombre: itemName(row), tipo: kindLabel(row) });
+  res.json({ token, dias: INVITE_DAYS, nombre: itemName(row), tipo: kindLabel(row), grupo: groupName(row) });
 });
 
 function readInvite(token) {
@@ -710,7 +720,7 @@ const INVITE_GONE = 'Esta invitación ya se usó o venció. Pide a quien te invi
 app.post('/api/invitacion/ver', authLimit, (req, res) => {
   const found = readInvite(req.body?.token);
   if (!found) return res.status(404).json({ error: INVITE_GONE });
-  res.json({ de: found.inv.from_name, tipo: kindLabel(found.row), nombre: itemName(found.row) });
+  res.json({ de: found.inv.from_name, tipo: kindLabel(found.row), nombre: itemName(found.row), grupo: groupName(found.row) });
 });
 
 function acceptInvite(token, userId) {
@@ -719,7 +729,7 @@ function acceptInvite(token, userId) {
   if (found.row.owner_id === userId) return { error: 'Esta invitación la creaste tú: mándala a la otra persona.' };
   if (!q.useInvite.run(userId, Date.now(), sha256(token)).changes) return { error: INVITE_GONE };
   changeShare(found.row, userId, true);
-  return { ok: true, de: found.inv.from_name, tipo: kindLabel(found.row), nombre: itemName(found.row) };
+  return { ok: true, de: found.inv.from_name, tipo: kindLabel(found.row), nombre: itemName(found.row), grupo: groupName(found.row) };
 }
 
 app.post('/api/invitacion/aceptar', needUser, (req, res) => {

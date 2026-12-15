@@ -316,7 +316,7 @@ async function openLoginDialog(createAccount = false) {
     : 'Entra con tu celular y tu contraseña. Tus tareas se sincronizan entre el PC y el celular.';
   if (invited) {
     $('#login-title').textContent = '👥 Crea tu cuenta';
-    $('#login-hint').textContent = `${pendingInvite.info.de} te invitó ${aTipo(pendingInvite.info.tipo)} «${pendingInvite.info.nombre}». ` +
+    $('#login-hint').textContent = `${pendingInvite.info.de} te invitó ${aTipo(pendingInvite.info.tipo)} «${pendingInvite.info.nombre}»${delGrupo(pendingInvite.info)}. ` +
       'Escribe tu nombre, tu celular y una contraseña (mínimo 8 caracteres), y listo.';
   }
   dlg.showModal();
@@ -362,7 +362,7 @@ $('#login-form').addEventListener('submit', async (e) => {
     if (ok) {
       closeSidebar();
       showInfo(joined
-        ? `✅ Listo, ${res.user.name}: ya tienes ${joined.tipo} «${joined.nombre}» que te compartió ${joined.de}.`
+        ? `✅ Listo, ${res.user.name}: ya tienes ${joined.tipo} «${joined.nombre}»${delGrupo(joined)} que te compartió ${joined.de}.`
         : `✅ Entraste como ${res.user.name}. Tus tareas se sincronizan solas.`);
       if (res.user.needsProfile) openProfileDialog();
       else if (typeof offerInstallOnce === 'function') offerInstallOnce();
@@ -520,11 +520,14 @@ const PUBLIC_URL = 'https://agendax.codex-ec.com';
 const ON_OLD_ADDRESS = location.hostname.endsWith('.up.railway.app');
 const appUrl = () => (ON_OLD_ADDRESS ? PUBLIC_URL : location.origin);
 
+// « del grupo «Ventas»» cuando el proyecto está dentro de un grupo
+const delGrupo = (info) => (info?.grupo ? ` del grupo «${info.grupo}»` : '');
+
 function inviteMessage() {
   const url = `${appUrl()}/?invitacion=${shareInviteToken}`;
   const what = shareInviteInfo.tipo === 'la etiqueta'
     ? `Te comparto mi agenda «${shareInviteInfo.nombre}» en AgendaX`
-    : `Te invito ${aTipo(shareInviteInfo.tipo)} «${shareInviteInfo.nombre}» en AgendaX, mi agenda`;
+    : `Te invito ${aTipo(shareInviteInfo.tipo)} «${shareInviteInfo.nombre}»${delGrupo(shareInviteInfo)} en AgendaX, mi agenda`;
   return `Hola 👋 ${what}.\n\n` +
     `Abre este enlace, crea tu cuenta con tu celular e instala la app (sirve una sola vez y vence en ${shareInviteInfo.dias} días):\n${url}`;
 }
