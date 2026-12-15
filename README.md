@@ -205,3 +205,12 @@ hace falta un servidor de notificaciones push (paso de sincronización).
 - Al escribir o elegir un número, `/api/compartir/buscar` dice si ya usa AgendaX (solo para el dueño de lo
   que se comparte, con límite de 40 consultas cada 15 min). Si no la usa: invitar por WhatsApp
   directo a ese número (`wa.me/<número>`).
+
+## Ficha: ver sin editar
+
+- Tocar un evento o una tarea (Hoy, Próximos, Agenda, proyectos, recordatorios) abre una ficha de solo lectura
+  (`#detail-dialog`, `openDetail`). Para cambiarlo: **✏️ Editar**.
+- Evento: fecha y duración, lugar con "Cómo llegar" (Google Maps), botón Unirse, invitados, quién lo creó,
+  repetición, aviso y notas con enlaces.
+- Tarea: proyecto › depósito, fecha, asignados, prioridad, pasos marcables y botón Completar.
+- En el celular sale desde abajo (se cierra deslizando); en la PC, centrada (Esc o tocar afuera).

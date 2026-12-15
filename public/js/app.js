@@ -896,7 +896,7 @@ function linkify(text) {
 function eventItem(task) {
   const li = h('li', { class: 'task event-card' },
     h('span', { class: 'event-dot', 'aria-hidden': 'true' }, '📅'),
-    h('div', { class: 'task-body', onclick: () => openTaskDialog(task.id) },
+    h('div', { class: 'task-body', onclick: () => openDetail(task.id) },
       h('div', { class: 'task-title' }, task.title),
       task.notes ? h('div', { class: 'task-notes' }, ...linkify(task.notes)) : null,
       joinButton(task),
@@ -969,7 +969,7 @@ function taskItem(task) {
       'aria-label': task.done ? 'Marcar como pendiente' : 'Completar tarea',
       onclick: () => toggleTask(task.id),
     }),
-    h('div', { class: 'task-body', onclick: () => openTaskDialog(task.id) },
+    h('div', { class: 'task-body', onclick: () => openDetail(task.id) },
       h('div', { class: 'task-title' }, task.title),
       task.notes ? h('div', { class: 'task-notes' }, ...linkify(task.notes)) : null,
       h('div', { class: 'task-meta' },
@@ -1651,7 +1651,7 @@ function tasksOfDay(all, ds) {
 function ghostItem(task) {
   return h('li', { class: 'task ghost', title: 'Abrir la tarea actual de esta serie' },
     h('span', { class: 'ghost-ico', 'aria-hidden': 'true' }, '🔁'),
-    h('div', { class: 'task-body', onclick: () => openTaskDialog(task.id) },
+    h('div', { class: 'task-body', onclick: () => openDetail(task.id) },
       h('div', { class: 'task-title' }, task.title),
       h('div', { class: 'task-meta' },
         h('span', { class: 'chip' }, 'Se repetirá' + (task.time ? ' · ' + task.time : '')),
@@ -1665,7 +1665,7 @@ function agendaChip({ task, ghost }, showTime = true) {
   const el = h('div', {
     class: 'ag-item' + (task.done ? ' done' : '') + (ghost ? ' ghost' : '') + (event ? ' is-event' : ''),
     title: ghost ? 'Repetición futura: abre la tarea actual de la serie' : task.title,
-    onclick: (e) => { e.stopPropagation(); openTaskDialog(task.id); },
+    onclick: (e) => { e.stopPropagation(); openDetail(task.id); },
   },
     event ? null
       : ghost ? h('span', { class: 'ag-check ghost', 'aria-hidden': 'true' }, '🔁')
@@ -2101,6 +2101,131 @@ function renderJoinPreview() {
     h('a', { href: u.href, target: '_blank', rel: 'noopener noreferrer', class: 'link-btn' }, 'Probar'));
 }
 taskForm.elements.meetingUrl.addEventListener('input', renderJoinPreview);
+
+/* ---------- Ficha: ver un evento o una tarea completos, sin editar ---------- */
+let detailId = null;
+const detailDialog = $('#detail-dialog');
+const dayDate = (ds) => { const [y, m, d] = ds.split('-').map(Number); return new Date(y, m - 1, d); };
+const longDate = (ds) => capitalize(fmtLong.format(dayDate(ds)));
+function duration(t) {
+  if (!t.time || !t.endTime) return '';
+  const mins = toMinutes(t.endTime) - toMinutes(t.time);
+  if (mins <= 0) return '';
+  const hh = Math.floor(mins / 60), mm = mins % 60;
+  return ` (${hh ? hh + ' h' : ''}${hh && mm ? ' ' : ''}${mm ? mm + ' min' : ''})`;
+}
+const row = (icon, ...content) => h('div', { class: 'detail-row' }, h('span', { class: 'detail-ico', 'aria-hidden': 'true' }, icon), h('div', null, ...content));
+
+function openDetail(id) {
+  const task = data.tasks.find((t) => t.id === id);
+  if (!task) return;
+  detailId = id;
+  renderDetail(task);
+  if (!detailDialog.open) detailDialog.showModal();
+  detailDialog.querySelector('.detail-sheet').scrollTop = 0;
+}
+
+function renderDetail(task) {
+  const event = isEvent(task);
+  const mine = isMine('task', task.id);
+  const reminder = task.reminder != null && REMINDER_OPTIONS.find(([v]) => v === task.reminder)?.[1];
+  const nodes = [];
+  const p = !event && projectById(task.projectId);
+
+  // Encabezado
+  const head = h('div', { class: 'detail-head' },
+    h('span', { class: 'detail-grip', 'aria-hidden': 'true' }),
+    h('h2', { class: 'detail-title' + (task.done ? ' done' : '') }, (event ? '📅 ' : task.done ? '✅ ' : '') + task.title),
+    event && labelName(task) ? h('span', { class: 'chip label-chip' }, h('span', { class: 'label-swatch' }), labelName(task)) : null,
+    !event && p ? h('span', { class: 'chip' }, folderIcon(p.color),
+      p.name + (p.buckets.length > 1 ? ' › ' + (bucketById(p.id, task.bucketId)?.name || '') : '')) : null);
+  if (event) head.style.setProperty('--label', labelColor(task));
+  nodes.push(head);
+
+  // Cuándo
+  if (task.date) {
+    const when = event ? `${longDate(task.date)} · ${timeRange(task)}${duration(task)}`
+      : longDate(task.date) + (task.time ? ' · ' + task.time : '');
+    const overdue = !task.done && task.date < todayStr();
+    nodes.push(row('📅', h('span', { class: overdue ? 'overdue-text' : '' }, when + (overdue ? ' · atrasada' : ''))));
+  } else if (!event) nodes.push(row('📅', h('span', { class: 'muted' }, 'Sin fecha')));
+
+  if (event && task.location) {
+    nodes.push(row('📍', task.location, ' · ', h('a', {
+      href: 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(task.location),
+      target: '_blank', rel: 'noopener noreferrer', class: 'note-link',
+    }, 'Cómo llegar')));
+  }
+  if (event) { const j = joinButton(task); if (j) nodes.push(row('🎥', j)); }
+
+  // Personas
+  if (!event && task.assignees?.length) nodes.push(row('👤', 'Asignada a ' + nameList(task.assignees)));
+  if (!event && task.priority < 3) nodes.push(row('🚩', 'Prioridad ' + PRIORITY_LABEL[task.priority].replace(/^\S+ /, '').toLowerCase()));
+  const guests = h('span', { class: 'muted' });
+  const shared = itemMeta('task', task.id)?.shared || 0;
+  if (!mine) nodes.push(row('✍️', (event ? 'Creado por ' : 'Creada por ') + ownerOf('task', task.id)));
+  if (mine && shared) {
+    guests.textContent = `Compartido con ${shared} ${shared === 1 ? 'persona' : 'personas'}`;
+    nodes.push(row('👥', guests));
+    const req = id => api('compartir/miembros', { kind: 'task', id });
+    req(task.id).then((info) => {
+      learnNames(info.names);
+      if (detailId === task.id && info.members.length) guests.textContent = 'Con: ' + info.members.map(displayName).join(', ');
+    }).catch(() => {});
+  }
+  if (task.hiddenFrom?.length) nodes.push(row('🙈', 'Oculta a ' + nameList(task.hiddenFrom)));
+  if (task.repeat) nodes.push(row('🔁', describeRepeat(task.repeat)));
+  if (reminder) nodes.push(row('🔔', 'Aviso ' + reminder.toLowerCase()));
+
+  // Pasos (se pueden marcar aquí mismo)
+  if (!event && task.steps?.length) {
+    const done = task.steps.filter((x) => x.done).length;
+    nodes.push(h('div', { class: 'detail-section' },
+      h('h3', null, `☑ Pasos · ${done} de ${task.steps.length}`),
+      h('ul', { class: 'card-steps detail-steps' }, task.steps.map((st) => {
+        const box = h('input', { type: 'checkbox', 'aria-label': st.title });
+        box.checked = st.done;
+        box.addEventListener('change', () => { toggleStep(task.id, st.id); renderDetail(data.tasks.find((t) => t.id === task.id)); });
+        return h('li', { class: st.done ? 'done' : '' }, h('label', null, box, h('span', null, st.title)));
+      }))));
+  }
+  if (task.notes) nodes.push(h('div', { class: 'detail-section' }, h('h3', null, '📝 Notas'), h('div', { class: 'detail-notes' }, ...linkify(task.notes))));
+
+  // Botones
+  const close = () => detailDialog.close();
+  nodes.push(h('div', { class: 'detail-actions' },
+    !event ? h('button', { type: 'button', class: 'btn' + (task.done ? '' : ' primary'), onclick: () => {
+      toggleTask(task.id);
+      const t = data.tasks.find((x) => x.id === task.id);
+      if (t) renderDetail(t); else close();
+    } }, task.done ? '↩️ Marcar pendiente' : '✓ Completar') : null,
+    h('button', { type: 'button', class: 'btn' + (event ? ' primary' : ''), onclick: () => { close(); openTaskDialog(task.id); } }, '✏️ Editar'),
+    h('button', { type: 'button', class: 'btn', onclick: () => { close(); openShareDialog('task', task.id); } }, event ? '👥 Invitar' : '👥 Compartir'),
+    h('span', { class: 'spacer' }),
+    h('button', { type: 'button', class: 'btn', onclick: close }, 'Cerrar')));
+
+  detailDialog.querySelector('.detail-sheet').replaceChildren(...nodes);
+}
+
+// Se cierra tocando afuera, con Esc, o deslizándola hacia abajo (celular)
+detailDialog.addEventListener('click', (e) => { if (e.target === detailDialog) detailDialog.close(); });
+detailDialog.addEventListener('close', () => { detailId = null; });
+{
+  let startY = null;
+  const sheet = detailDialog.querySelector('.detail-sheet');
+  sheet.addEventListener('touchstart', (e) => { startY = sheet.scrollTop <= 0 ? e.touches[0].clientY : null; }, { passive: true });
+  sheet.addEventListener('touchmove', (e) => {
+    if (startY === null) return;
+    const dy = e.touches[0].clientY - startY;
+    sheet.style.transform = dy > 0 ? `translateY(${dy}px)` : '';
+  }, { passive: true });
+  sheet.addEventListener('touchend', (e) => {
+    const dy = startY === null ? 0 : e.changedTouches[0].clientY - startY;
+    sheet.style.transform = '';
+    startY = null;
+    if (dy > 90) detailDialog.close();
+  });
+}
 
 // ---------- Invitados de un evento ----------
 // Muestra con quién está compartido el evento (y el botón para invitar)
@@ -2744,7 +2869,7 @@ async function showSystemNotification(task, body) {
 function showToast(task, body) {
   const close = () => toast.remove();
   const toast = h('div', { class: 'toast', role: 'alert' },
-    h('div', { class: 'toast-text', onclick: () => { close(); openTaskDialog(task.id); } },
+    h('div', { class: 'toast-text', onclick: () => { close(); openDetail(task.id); } },
       h('strong', null, '🔔 ' + task.title),
       body ? h('span', null, body) : null),
     h('div', { class: 'toast-actions' },
@@ -2792,7 +2917,7 @@ function handleReminderAction(action, taskId) {
   } else if (action === 'snooze') {
     updateTask(taskId, { snoozeUntil: Date.now() + SNOOZE_MINUTES * 60 * 1000, reminderSent: false });
   } else {
-    openTaskDialog(taskId);
+    openDetail(taskId);
   }
 }
 
