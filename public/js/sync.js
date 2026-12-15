@@ -365,6 +365,7 @@ $('#login-form').addEventListener('submit', async (e) => {
         ? `✅ Listo, ${res.user.name}: ya tienes ${joined.tipo} «${joined.nombre}» que te compartió ${joined.de}.`
         : `✅ Entraste como ${res.user.name}. Tus tareas se sincronizan solas.`);
       if (res.user.needsProfile) openProfileDialog();
+      else if (typeof offerInstallOnce === 'function') offerInstallOnce();
     }
   } catch (err) {
     $('#login-error').textContent = err instanceof TypeError

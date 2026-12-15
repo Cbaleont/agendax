@@ -46,6 +46,7 @@
       <nav class="nav" id="nav-projects"></nav>
 
       <div class="sidebar-footer">
+        <button class="link-btn install-btn" id="btn-install" hidden>📲 Instalar la app</button>
         <button class="link-btn sync-btn" id="btn-cuenta" hidden></button>
         <button class="link-btn" id="btn-notifications" hidden></button>
         <button class="link-btn" id="btn-export">⬇️ Exportar copia de seguridad</button>
@@ -138,6 +139,18 @@
         <span class="spacer"></span>
         <button type="button" class="btn" data-close>Después</button>
         <button type="submit" class="btn primary">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- VENTANA: cómo instalar la app (iPhone, Android, PC) -->
+  <dialog id="install-dialog">
+    <form method="dialog">
+      <h2>📲 Instalar AgendaX</h2>
+      <div id="install-body"></div>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button class="btn">Cerrar</button>
       </div>
     </form>
   </dialog>
@@ -386,5 +399,6 @@
 
   <script src="js/app.js"></script>
   <script src="js/sync.js"></script>
+  <script src="js/install.js"></script>
 </body>
 </html>

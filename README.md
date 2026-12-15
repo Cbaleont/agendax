@@ -165,3 +165,11 @@ hace falta un servidor de notificaciones push (paso de sincronización).
   (toda la base de datos, hecha con `VACUUM INTO`; solo la primera cuenta puede).
 - Tiene datos de todas las personas: guardarla en un disco privado, nunca en git.
 - Para restaurar: detener el servicio y poner ese archivo como `/data/agendax.db`.
+
+## Instalar la app (`public/js/install.js`)
+
+- Menú → **📲 Instalar la app** (se oculta si ya está instalada).
+- Android y PC con Chrome/Edge: instala con un toque (`beforeinstallprompt`), o pasos del menú ⋮.
+- iPhone/iPad: pasos con Safari → Compartir → "Añadir a pantalla de inicio";
+  avisa si iOS es menor a 16.4 (sin recordatorios) o si se abrió dentro de WhatsApp/Facebook.
+- Después de entrar o registrarse en el celular, la guía aparece sola una vez.
