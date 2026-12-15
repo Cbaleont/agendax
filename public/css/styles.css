@@ -678,3 +678,14 @@ dialog .step-new { font-size: 14px; border-style: dashed; }
   .wk-items { flex: 1; min-width: 0; }
   .cal-top .cal-header { min-width: 0; width: 100%; }
 }
+
+/* Aviso de mudanza (solo en la dirección anterior) */
+.move-banner {
+  position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 50;
+  width: min(560px, calc(100vw - 20px));
+  display: flex; align-items: center; gap: 10px;
+  background: var(--surface); color: var(--text); border: 1px solid var(--primary);
+  border-radius: 12px; padding: 10px 12px; box-shadow: var(--shadow); font-size: 14px;
+}
+.move-banner span { flex: 1; }
+.move-banner a.btn { text-decoration: none; white-space: nowrap; }

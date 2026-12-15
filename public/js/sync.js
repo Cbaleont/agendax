@@ -468,8 +468,14 @@ async function prepareInvite() {
   }
 }
 
+// Dirección oficial de AgendaX. La de Railway (*.up.railway.app) sigue funcionando,
+// pero los enlaces que se comparten siempre usan la oficial.
+const PUBLIC_URL = 'https://agendax.codex-ec.com';
+const ON_OLD_ADDRESS = location.hostname.endsWith('.up.railway.app');
+const appUrl = () => (ON_OLD_ADDRESS ? PUBLIC_URL : location.origin);
+
 function inviteMessage() {
-  const url = `${location.origin}/?invitacion=${shareInviteToken}`;
+  const url = `${appUrl()}/?invitacion=${shareInviteToken}`;
   return `Hola 👋 Te invito ${aTipo(shareInviteInfo.tipo)} «${shareInviteInfo.nombre}» en AgendaX, mi agenda de tareas.\n\n` +
     `Abre este enlace, crea tu cuenta con tu celular e instala la app (sirve una sola vez y vence en ${shareInviteInfo.dias} días):\n${url}`;
 }
@@ -640,3 +646,16 @@ async function initSync() {
 }
 
 initSync();
+
+// En la dirección anterior: avisar que AgendaX se mudó (una vez por sesión)
+if (ON_OLD_ADDRESS && !sessionStorage.getItem('agendax-aviso-mudanza')) {
+  const bar = h('div', { class: 'move-banner', role: 'status' },
+    h('span', null, '📍 AgendaX ahora está en ', h('strong', null, 'agendax.codex-ec.com'),
+      '. Ábrela ahí, entra con tu celular e instálala de nuevo.'),
+    h('a', { class: 'btn small primary', href: PUBLIC_URL + '/', target: '_blank', rel: 'noopener' }, 'Abrir'),
+    h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Cerrar aviso', onclick: () => {
+      sessionStorage.setItem('agendax-aviso-mudanza', '1');
+      bar.remove();
+    } }, '✕'));
+  document.body.append(bar);
+}
