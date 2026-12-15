@@ -38,7 +38,8 @@ const REGISTRO_CODIGO = process.env.REGISTRO_CODIGO || '';
 
 const COOKIE = 'agx_sesion';
 const SESSION_DAYS = 180;
-const KINDS = new Set(['group', 'project', 'task']);
+const KINDS = new Set(['group', 'project', 'task', 'label']);   // label: etiquetas de eventos (solo del dueño)
+const SHARE_KINDS = new Set(['group', 'project', 'task']);
 const MAX_ITEM_BYTES = 20_000;      // una tarea con notas largas y 50 pasos cabe de sobra
 const MAX_CHANGES = 5_000;          // cambios por envío
 
@@ -187,7 +188,8 @@ const q = {
       UNION SELECT id FROM shares WHERE kind = 'task' AND user_id = :u)
     SELECT 'group' AS kind, id FROM vg UNION ALL
     SELECT 'project', id FROM vp UNION ALL
-    SELECT 'task', id FROM vt`),
+    SELECT 'task', id FROM vt UNION ALL
+    SELECT 'label', id FROM items WHERE kind = 'label' AND owner_id = :u`),
   usernames: db.prepare('SELECT id, username FROM users'),
   liveTasks: db.prepare("SELECT id, owner_id, parent_id, data FROM items WHERE kind = 'task' AND deleted = 0"),
   othersItems: db.prepare('SELECT id, owner_id, parent_id, data FROM items WHERE kind = ? AND owner_id <> ? AND deleted = 0'),
@@ -579,7 +581,7 @@ app.post('/api/sync', needUser, (req, res) => {
 // ---------- Compartir ----------
 function readTarget(req, res) {
   const { kind, id } = req.body || {};
-  if (!KINDS.has(kind) || typeof id !== 'string' || !id || id.length > 64) {
+  if (!SHARE_KINDS.has(kind) || typeof id !== 'string' || !id || id.length > 64) {
     res.status(400).json({ error: 'Datos no válidos.' });
     return null;
   }

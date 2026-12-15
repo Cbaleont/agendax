@@ -44,6 +44,17 @@ después nadie más puede registrarse.
 - Contraseñas cifradas (bcrypt), sesión en cookie segura, máximo 10 intentos
   de entrar cada 15 minutos.
 
+## Eventos y etiquetas
+
+- Al crear algo eliges **📋 Tarea** o **📅 Evento** (o "＋ Evento" en la Agenda).
+- Un evento no va en ningún proyecto: tiene fecha, hora de inicio y fin, lugar,
+  recordatorio, repetición y una **etiqueta** de color (💼 Trabajo, 🏠 Personal,
+  🎉 Social… se pueden crear más con ✏️ Etiquetas).
+- Aparece en Agenda (Día: bloque del alto de su duración), Hoy y Próximos 7 días;
+  no se completa ni cuenta como tarea pendiente.
+- En la Agenda, tocar una etiqueta la esconde o la muestra (también "Tareas").
+- Las etiquetas se guardan en el servidor como piezas `label`, solo de su dueño.
+
 ## Cuentas: celular + nombre
 
 - Se entra con el **celular** (se puede escribir como en Ecuador: 0991234567) y

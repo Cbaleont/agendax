@@ -102,6 +102,22 @@
     </form>
   </dialog>
 
+  <!-- VENTANA: etiquetas de los eventos -->
+  <dialog id="labels-dialog">
+    <form id="labels-form">
+      <h2>🏷️ Etiquetas de eventos</h2>
+      <p class="hint">Sirven para distinguir tus eventos (trabajo, personal, social…) por color.</p>
+      <ul class="labels-list" id="labels-list"></ul>
+      <button type="button" class="btn small" id="btn-add-label">＋ Nueva etiqueta</button>
+      <p class="form-error" id="labels-error" role="alert"></p>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button type="button" class="btn" data-close>Cancelar</button>
+        <button type="submit" class="btn primary">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- VENTANA: completar celular y nombre (cuentas creadas antes) -->
   <dialog id="profile-dialog">
     <form id="profile-form">
@@ -208,10 +224,14 @@
   <dialog id="task-dialog">
     <form id="task-form">
       <h2 id="task-dialog-title">Nueva tarea</h2>
+      <div class="view-switch type-switch" role="group" aria-label="Qué quieres agregar">
+        <button type="button" data-type="task">📋 Tarea</button>
+        <button type="button" data-type="event">📅 Evento</button>
+      </div>
       <label>Título
         <input name="title" required maxlength="200" autocomplete="off">
       </label>
-      <div class="steps-editor">
+      <div class="steps-editor task-only">
         <span class="field-label">Pasos <small class="hint" id="steps-count"></small></span>
         <ul class="steps-list" id="steps-list"></ul>
         <div class="step-add-row">
@@ -222,7 +242,18 @@
       <label>Notas
         <textarea name="notes" rows="3" maxlength="2000"></textarea>
       </label>
-      <div class="row">
+      <div class="row event-only">
+        <label>Etiqueta
+          <span class="label-pick">
+            <select name="labelId"></select>
+            <button type="button" class="btn small" id="btn-labels" title="Crear o cambiar etiquetas">✏️</button>
+          </span>
+        </label>
+        <label>Lugar (opcional)
+          <input name="location" maxlength="200" autocomplete="off" placeholder="Ej.: Oficina, Zoom…">
+        </label>
+      </div>
+      <div class="row task-only">
         <label>Proyecto
           <select name="projectId"></select>
         </label>
@@ -230,11 +261,11 @@
           <select name="bucketId"></select>
         </label>
       </div>
-      <fieldset class="people-field" id="assign-field" hidden>
+      <fieldset class="people-field task-only" id="assign-field" hidden>
         <legend>👤 Asignar a</legend>
         <div class="people-checks" id="assign-checks"></div>
       </fieldset>
-      <fieldset class="people-field" id="hide-field" hidden>
+      <fieldset class="people-field task-only" id="hide-field" hidden>
         <legend>🙈 Ocultar a</legend>
         <div class="people-checks" id="hide-checks"></div>
         <small class="hint">Las personas marcadas no verán esta tarea en sus dispositivos.</small>
@@ -243,8 +274,11 @@
         <label>Fecha
           <input type="date" name="date">
         </label>
-        <label>Hora
+        <label><span class="task-only">Hora</span><span class="event-only">Empieza</span>
           <input type="time" name="time">
+        </label>
+        <label class="event-only">Termina
+          <input type="time" name="endTime">
         </label>
       </div>
       <label>Repetir
@@ -281,7 +315,7 @@
       </label>
       <small class="hint" id="repeat-hint"></small>
       <div class="row">
-        <label>Prioridad
+        <label class="task-only">Prioridad
           <select name="priority">
             <option value="1">🔴 Alta</option>
             <option value="2">🟠 Media</option>

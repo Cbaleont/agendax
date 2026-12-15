@@ -55,20 +55,22 @@ function toItems(d) {
   d.projects.forEach((p, pos) => items.set('project:' + p.id,
     { kind: 'project', id: p.id, data: keepOwnerView('project', p.id, { ...p, pos }) }));
   d.tasks.forEach((t) => items.set('task:' + t.id, { kind: 'task', id: t.id, data: t }));
+  (d.labels || []).forEach((l, pos) => items.set('label:' + l.id, { kind: 'label', id: l.id, data: { ...l, pos } }));
   return items;
 }
 
 // Y al revés: arma los datos de la app desde las piezas
 function fromItems(items) {
-  const groups = [], projects = [], tasks = [];
+  const groups = [], projects = [], tasks = [], labels = [];
   for (const it of items.values()) {
-    if (it.kind === 'group') groups.push(it.data);
+    if (it.kind === 'label') labels.push(it.data);
+    else if (it.kind === 'group') groups.push(it.data);
     else if (it.kind === 'project') projects.push(it.data);
     else if (it.kind === 'task') tasks.push(it.data);
   }
   const byPos = (a, b) => (a.pos ?? 0) - (b.pos ?? 0) || String(a.name).localeCompare(String(b.name));
-  return sanitizeData({ groups: groups.sort(byPos), projects: projects.sort(byPos), tasks })
-    || { groups: [], projects: [], tasks: [] };
+  return sanitizeData({ groups: groups.sort(byPos), projects: projects.sort(byPos), tasks, labels: labels.sort(byPos) })
+    || { groups: [], projects: [], tasks: [], labels: DEFAULT_LABELS.map((l) => ({ ...l })) };
 }
 
 async function api(path, body) {
@@ -345,7 +347,7 @@ async function logout() {
   try { await api('logout', {}); } catch { /* sin conexión: igual se sale aquí */ }
   syncState = null;
   saveSyncState();
-  data = { groups: [], projects: [], tasks: [] };
+  data = sanitizeData({ groups: [], projects: [], tasks: [] });
   localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
   setView('today');
   setSyncStatus('off');

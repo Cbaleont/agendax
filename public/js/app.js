@@ -83,7 +83,7 @@ function loadData() {
   }
   // Quien llega con un enlace de invitación empieza vacío: solo verá lo que le compartan
   // (los ejemplos "Personal" y "Trabajo" se confundían con los proyectos de quien invita)
-  if (new URLSearchParams(location.search).has('invitacion')) return { groups: [], projects: [], tasks: [] };
+  if (new URLSearchParams(location.search).has('invitacion')) return sanitizeData({ groups: [], projects: [], tasks: [] });
   return sampleData();
 }
 
@@ -175,6 +175,7 @@ function sanitizeData(d) {
       repeat: sanitizeRepeat(t.repeat),
       spawnedId: typeof t.spawnedId === 'string' ? t.spawnedId : null,
       steps: sanitizeSteps(t.steps),
+      ...eventFields(t, isTime, isDate),
       ...namesField('assignees', t.assignees),
       ...namesField('hiddenFrom', t.hiddenFrom),
     }));
@@ -184,7 +185,29 @@ function sanitizeData(d) {
     if (!buckets) continue;   // proyecto que no está aquí (compartido): no se toca
     t.bucketId = buckets.some((b) => b.id === t.bucketId) ? t.bucketId : (buckets[0]?.id || '');
   }
-  return { groups, projects, tasks };
+  // Etiquetas de los eventos (Trabajo, Personal, Social…). Si no hay ninguna, se ponen las de siempre.
+  let labels = (Array.isArray(d.labels) ? d.labels : [])
+    .filter((l) => l && typeof l.id === 'string' && typeof l.name === 'string' && l.name.trim())
+    .map((l) => ({ id: l.id, name: l.name.trim().slice(0, 40), color: safeColor(l.color) }));
+  if (!labels.length) labels = DEFAULT_LABELS.map((l) => ({ ...l }));
+  return { groups, projects, tasks, labels };
+}
+
+// Etiquetas iniciales: con id fijo para que no se dupliquen entre el PC y el celular
+const DEFAULT_LABELS = [
+  { id: 'lbl-trabajo', name: '💼 Trabajo', color: '#2563eb' },
+  { id: 'lbl-personal', name: '🏠 Personal', color: '#16a34a' },
+  { id: 'lbl-social', name: '🎉 Social', color: '#ea580c' },
+];
+
+// Datos propios de un evento (una reunión o actividad con hora de inicio y fin)
+function eventFields(t, isTime, isDate) {
+  if (t.type !== 'event') return {};
+  const out = { type: 'event', labelId: typeof t.labelId === 'string' ? t.labelId : '' };
+  if (isTime(t.endTime)) out.endTime = t.endTime;
+  if (typeof t.location === 'string' && t.location.trim()) out.location = t.location.trim().slice(0, 200);
+  if (isDate(t.repeatFrom)) out.repeatFrom = t.repeatFrom;
+  return out;
 }
 
 // Lista de usuarios (asignados, o a quién se oculta). Si está vacía no se guarda.
@@ -430,7 +453,26 @@ const groupOf = (p) => (p.groupId && groupById(p.groupId) ? p.groupId : '');
 const projectsOfGroup = (groupId) => data.projects.filter((p) => groupOf(p) === groupId);
 // Proyectos en el orden del menú: primero los de cada grupo, al final los que no tienen grupo
 const projectsInMenuOrder = () => [...data.groups.flatMap((g) => projectsOfGroup(g.id)), ...projectsOfGroup('')];
-const pending = () => data.tasks.filter((t) => !t.done);
+const isEvent = (t) => t?.type === 'event';
+// Tareas pendientes (los eventos no son tareas: no se completan ni cuentan)
+const pending = () => data.tasks.filter((t) => !t.done && !isEvent(t));
+const labelById = (id) => data.labels.find((l) => l.id === id);
+const labelColor = (t) => labelById(t.labelId)?.color || '#9ca3af';
+const timeRange = (t) => (t.time ? t.time + (t.endTime ? '–' + t.endTime : '') : 'Todo el día');
+
+// Fechas en que ocurre un evento entre "start" y "end" (si se repite, todas sus repeticiones)
+function eventDates(t, start, end) {
+  if (!t.date) return [];
+  if (!t.repeat) return t.date >= start && t.date <= end ? [t.date] : [];
+  const out = [];
+  let cur = t.repeatFrom && t.repeatFrom < t.date ? t.repeatFrom : t.date;
+  for (let i = 0; cur && cur <= end && i < 5000; i++) {
+    if (cur >= start) out.push(cur);
+    cur = nextOccurrence(cur, t.repeat);
+  }
+  return out;
+}
+const eventsOn = (day) => sortTasks(data.tasks.filter((t) => isEvent(t) && eventDates(t, day, day).length));
 const assignedToMe = () => (myName() ? pending().filter((t) => hasName(t.assignees, myName())) : []);
 const bucketsOf = (projectId) => projectById(projectId)?.buckets || [];
 const bucketById = (projectId, bucketId) => bucketsOf(projectId).find((b) => b.id === bucketId);
@@ -483,6 +525,7 @@ function addTask(fields) {
   };
   task.bucketId = validBucketId(task.projectId, task.bucketId);
   dropEmptyLists(task);
+  cleanEventKeys(task);
   // Como en Planner, la tarea nueva aparece arriba de su depósito
   const orders = bucketTasks(task.projectId, task.bucketId).map((t) => t.order);
   task.order = orders.length ? Math.min(...orders) - 1 : 0;
@@ -491,12 +534,21 @@ function addTask(fields) {
   render();
 }
 
+// Una tarea no guarda datos de evento (y un evento no guarda los vacíos)
+function cleanEventKeys(task) {
+  const keys = ['labelId', 'endTime', 'location', 'repeatFrom'];
+  if (task.type !== 'event') { delete task.type; keys.forEach((k) => delete task[k]); return; }
+  for (const k of keys) if (task[k] === '' || task[k] == null) delete task[k];
+  if (task.labelId === undefined) task.labelId = '';
+}
+
 function updateTask(id, fields) {
   const task = data.tasks.find((t) => t.id === id);
   if (!task) return;
   Object.assign(task, fields);
   task.bucketId = validBucketId(task.projectId, task.bucketId);
   dropEmptyLists(task);
+  cleanEventKeys(task);
   saveData();
   render();
 }
@@ -692,6 +744,7 @@ function render() {
     contentEl.scrollTop = scrollY;
   }
   lastRenderedView = currentView;
+  if (currentView === 'agenda' && agendaMode === 'day') layoutEventBlocks();
   // Si hay un cuadro de texto abierto en el tablero, el cursor va directo ahí
   const inline = contentEl.querySelector('.bucket-input');
   if (inline && document.activeElement !== inline) inline.focus();
@@ -763,7 +816,7 @@ function renderHeader() {
     case 'all': title = 'Todas las tareas'; subtitle = `${pending().length} pendientes`; break;
     case 'admin': title = 'Panel de cuentas'; subtitle = 'Cómo crece AgendaX (solo lo ves tú)'; break;
     case 'mine': title = 'Asignadas a mí'; subtitle = `${assignedToMe().length} pendientes`; break;
-    case 'done': title = 'Completadas'; subtitle = `${data.tasks.length - pending().length} tareas terminadas`; break;
+    case 'done': title = 'Completadas'; subtitle = `${data.tasks.filter((x) => x.done).length} tareas terminadas`; break;
     default: if (currentView.startsWith('group:')) {
       const g = groupById(currentView.slice(6));
       const projects = g ? projectsOfGroup(g.id) : [];
@@ -783,7 +836,26 @@ function renderHeader() {
   document.title = `${title} · AgendaX`;
 }
 
+// Tarjeta de un evento: sin cuadro para completar; color e ícono de su etiqueta
+function eventItem(task) {
+  const label = labelById(task.labelId);
+  const li = h('li', { class: 'task event-card' },
+    h('span', { class: 'event-dot', 'aria-hidden': 'true' }, '📅'),
+    h('div', { class: 'task-body', onclick: () => openTaskDialog(task.id) },
+      h('div', { class: 'task-title' }, task.title),
+      task.notes ? h('div', { class: 'task-notes' }, task.notes) : null,
+      h('div', { class: 'task-meta' },
+        h('span', { class: 'chip' }, '🕒 ' + timeRange(task)),
+        label ? h('span', { class: 'chip label-chip' }, h('span', { class: 'label-swatch' }), label.name) : null,
+        task.location ? h('span', { class: 'chip' }, '📍 ' + task.location) : null,
+        task.repeat ? h('span', { class: 'chip', title: describeRepeat(task.repeat) }, '🔁 ' + shortRepeat(task.repeat)) : null,
+        reminderChip(task))));
+  li.style.setProperty('--label', labelColor(task));
+  return li;
+}
+
 function taskItem(task) {
+  if (isEvent(task)) return eventItem(task);
   const p = projectById(task.projectId);
   const overdue = !task.done && task.date && task.date < todayStr();
   return h('li', { class: `task prio-${task.priority}${task.done ? ' done' : ''}` },
@@ -935,18 +1007,20 @@ function renderContent() {
   if (currentView === 'today') {
     const overdue = sortTasks(pending().filter((x) => x.date && x.date < t));
     const today = sortTasks(pending().filter((x) => x.date === t));
+    const events = eventsOn(t);
+    if (events.length) nodes.push(group('📅 Eventos de hoy', events));
     if (overdue.length) nodes.push(group('Atrasadas', overdue, { overdue: true }));
     if (today.length) nodes.push(group('Para hoy', today));
-    if (!overdue.length && !today.length) nodes.push(emptyState('🎉', '¡Nada pendiente para hoy!'));
+    if (!overdue.length && !today.length && !events.length) nodes.push(emptyState('🎉', '¡Nada pendiente para hoy!'));
 
   } else if (currentView === 'upcoming') {
     const list = upcomingTasks();
     for (let i = 0; i <= 7; i++) {
       const day = addDays(t, i);
-      const tasks = sortTasks(list.filter((x) => x.date === day));
+      const tasks = [...eventsOn(day), ...sortTasks(list.filter((x) => x.date === day))];
       if (tasks.length) nodes.push(group(friendlyDate(day), tasks));
     }
-    if (!nodes.length) nodes.push(emptyState('🌤️', 'No tienes tareas en los próximos 7 días.'));
+    if (!nodes.length) nodes.push(emptyState('🌤️', 'No tienes tareas ni eventos en los próximos 7 días.'));
 
   } else if (currentView === 'all') {
     for (const p of projectsInMenuOrder()) {
@@ -1325,26 +1399,40 @@ function weekStartOf(ds) {
   return toDateStr(new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7)));
 }
 
-// Tareas por fecha, más las repeticiones futuras (aún no creadas) hasta "endStr"
-function agendaTasks(endStr) {
+// Etiquetas (y "Tareas") que el usuario escondió en la Agenda
+const AGENDA_HIDDEN_KEY = 'agendax-agenda-ocultas';
+let agendaHidden = new Set((() => { try { return JSON.parse(localStorage.getItem(AGENDA_HIDDEN_KEY)) || []; } catch { return []; } })());
+const shownInAgenda = (t) => (isEvent(t) ? !agendaHidden.has(t.labelId || 'none') : !agendaHidden.has('tasks'));
+function toggleAgendaFilter(key) {
+  if (agendaHidden.has(key)) agendaHidden.delete(key); else agendaHidden.add(key);
+  localStorage.setItem(AGENDA_HIDDEN_KEY, JSON.stringify([...agendaHidden]));
+  render();
+}
+
+// Tareas y eventos por fecha entre "startStr" y "endStr", más las repeticiones futuras de las tareas
+function agendaTasks(startStr, endStr) {
   const byDate = {};
   for (const task of data.tasks) {
-    if (task.date) (byDate[task.date] ||= []).push(task);
+    if (!shownInAgenda(task)) continue;
+    if (isEvent(task)) {
+      for (const ds of eventDates(task, startStr, endStr)) (byDate[ds] ||= []).push(task);
+    } else if (task.date) (byDate[task.date] ||= []).push(task);
   }
   const ghostsByDate = {};
   for (const task of pending()) {
-    if (!task.repeat || !task.date) continue;
+    if (!task.repeat || !task.date || !shownInAgenda(task)) continue;
     for (const ds of upcomingOccurrences(task, endStr)) (ghostsByDate[ds] ||= []).push(task);
   }
   return { byDate, ghostsByDate };
 }
 
-// Las tareas de un día: las reales y las repeticiones futuras, en orden de hora
+// Lo de un día: tareas, eventos y repeticiones futuras, en orden de hora
 function tasksOfDay(all, ds) {
   const real = (all.byDate[ds] || []).map((task) => ({ task, ghost: false }));
   const ghosts = (all.ghostsByDate[ds] || []).map((task) => ({ task, ghost: true }));
   return [...real, ...ghosts].sort((a, b) =>
     (a.task.time || '99').localeCompare(b.task.time || '99') ||
+    (isEvent(b.task) - isEvent(a.task)) ||
     a.task.priority - b.task.priority || a.task.createdAt - b.task.createdAt);
 }
 
@@ -1358,25 +1446,31 @@ function ghostItem(task) {
         h('span', { class: 'chip' }, describeRepeat(task.repeat)))));
 }
 
-// Tarjeta pequeña de una tarea (para Semana y Día)
+// Tarjeta pequeña de una tarea o un evento (para Semana y Día)
 function agendaChip({ task, ghost }, showTime = true) {
+  const event = isEvent(task);
   const project = projectById(task.projectId);
+  const label = event ? labelById(task.labelId) : null;
   const el = h('div', {
-    class: 'ag-item' + (task.done ? ' done' : '') + (ghost ? ' ghost' : ''),
+    class: 'ag-item' + (task.done ? ' done' : '') + (ghost ? ' ghost' : '') + (event ? ' is-event' : ''),
     title: ghost ? 'Repetición futura: abre la tarea actual de la serie' : task.title,
     onclick: (e) => { e.stopPropagation(); openTaskDialog(task.id); },
   },
-    ghost ? h('span', { class: 'ag-check ghost', 'aria-hidden': 'true' }, '🔁')
-      : h('button', {
-        type: 'button', class: 'ag-check' + (task.done ? ' on' : ''),
-        'aria-label': task.done ? 'Marcar como pendiente' : 'Marcar como hecha',
-        onclick: (e) => { e.stopPropagation(); toggleTask(task.id); },
-      }, task.done ? '✓' : ''),
+    event ? null
+      : ghost ? h('span', { class: 'ag-check ghost', 'aria-hidden': 'true' }, '🔁')
+        : h('button', {
+          type: 'button', class: 'ag-check' + (task.done ? ' on' : ''),
+          'aria-label': task.done ? 'Marcar como pendiente' : 'Marcar como hecha',
+          onclick: (e) => { e.stopPropagation(); toggleTask(task.id); },
+        }, task.done ? '✓' : ''),
     h('span', { class: 'ag-text' },
-      showTime && task.time ? h('span', { class: 'ag-time' }, task.time) : null,
+      event ? h('span', { class: 'ag-time' }, timeRange(task))
+        : showTime && task.time ? h('span', { class: 'ag-time' }, task.time) : null,
       h('span', { class: 'ag-title' }, task.title),
-      project ? h('span', { class: 'ag-project' }, project.name) : null));
-  el.style.borderLeftColor = project?.color || '';
+      event ? h('span', { class: 'ag-project' }, [label?.name, task.location && '📍 ' + task.location].filter(Boolean).join(' · '))
+        : project ? h('span', { class: 'ag-project' }, project.name) : null));
+  el.style.borderLeftColor = event ? labelColor(task) : project?.color || '';
+  if (event) el.style.setProperty('--label', labelColor(task));
   return el;
 }
 
@@ -1396,14 +1490,30 @@ function agendaHeader() {
     class: agendaMode === value ? 'active' : '', 'aria-pressed': String(agendaMode === value),
     onclick: () => setAgendaMode(value),
   }, text);
+  // Filtro: tocar una etiqueta la esconde o la vuelve a mostrar
+  const chip = (key, text, color) => {
+    const on = !agendaHidden.has(key);
+    const b = h('button', {
+      type: 'button', class: 'filter-chip' + (on ? ' on' : ''), 'aria-pressed': String(on),
+      title: on ? 'Tocar para esconder' : 'Tocar para mostrar', onclick: () => toggleAgendaFilter(key),
+    }, h('span', { class: 'label-swatch' }), text);
+    b.style.setProperty('--label', color);
+    return b;
+  };
   return h('div', { class: 'cal-top' },
     h('div', { class: 'view-switch', role: 'group', 'aria-label': 'Forma de ver la agenda' },
       modeBtn('month', 'Mes'), modeBtn('week', 'Semana'), modeBtn('day', 'Día')),
+    h('button', { class: 'btn small', onclick: () => openTaskDialog(null, { type: 'event', date: selectedDay }) }, '＋ Evento'),
     h('div', { class: 'cal-header' },
       h('button', { class: 'icon-btn', 'aria-label': `${label} anterior`, onclick: () => moveAgenda(-1) }, '‹'),
       h('h2', null, title),
       h('button', { class: 'btn small', onclick: goToToday }, 'Hoy'),
-      h('button', { class: 'icon-btn', 'aria-label': `${label} siguiente`, onclick: () => moveAgenda(1) }, '›')));
+      h('button', { class: 'icon-btn', 'aria-label': `${label} siguiente`, onclick: () => moveAgenda(1) }, '›')),
+    h('div', { class: 'filter-row', role: 'group', 'aria-label': 'Qué mostrar' },
+      chip('tasks', '📋 Tareas', 'var(--muted)'),
+      ...data.labels.map((l) => chip(l.id, l.name, l.color)),
+      data.tasks.some((t) => isEvent(t) && !labelById(t.labelId)) ? chip('none', 'Sin etiqueta', '#9ca3af') : null,
+      h('button', { type: 'button', class: 'link-btn', onclick: openLabelsDialog }, '✏️ Etiquetas')));
 }
 
 function renderAgenda() {
@@ -1418,7 +1528,7 @@ function renderMonthView() {
   const t = todayStr();
   // La semana empieza en lunes; el calendario muestra 6 semanas (42 días)
   const offset = (new Date(y, m, 1).getDay() + 6) % 7;
-  const all = agendaTasks(toDateStr(new Date(y, m, 1 - offset + 41)));
+  const all = agendaTasks(toDateStr(new Date(y, m, 1 - offset)), toDateStr(new Date(y, m, 1 - offset + 41)));
 
   const grid = h('div', { class: 'cal-grid' }, WEEKDAY_SHORT.map((d) => h('div', { class: 'cal-weekday' }, d)));
   for (let i = 0; i < 42; i++) {
@@ -1427,15 +1537,17 @@ function renderMonthView() {
     const tasks = tasksOfDay(all, ds);
     const cls = ['cal-day', date.getMonth() !== m && 'other', ds === t && 'today', ds === selectedDay && 'selected']
       .filter(Boolean).join(' ');
+    const colorOf = (task) => (isEvent(task) ? labelColor(task) : projectById(task.projectId)?.color || '');
     const items = tasks.slice(0, 3).map(({ task, ghost }) => {
-      const el = h('div', { class: 'cal-item' + (task.done ? ' done' : '') + (ghost ? ' ghost' : '') },
+      const el = h('div', { class: 'cal-item' + (task.done ? ' done' : '') + (ghost ? ' ghost' : '') + (isEvent(task) ? ' is-event' : '') },
         (ghost ? '🔁 ' : '') + (task.time ? task.time + ' ' : '') + task.title);
-      el.style.borderLeftColor = projectById(task.projectId)?.color || '';
+      el.style.borderLeftColor = colorOf(task);
+      el.style.setProperty('--label', colorOf(task));
       return el;
     });
     const dots = h('div', { class: 'cal-dots' },
       tasks.slice(0, 4).map(({ task, ghost }) => {
-        const d = dot(projectById(task.projectId)?.color || '#999');
+        const d = dot(colorOf(task) || '#999');
         if (ghost) d.classList.add('ghost');
         return d;
       }));
@@ -1451,7 +1563,7 @@ function renderMonthView() {
 
 function renderWeekView() {
   const first = weekStartOf(selectedDay);
-  const all = agendaTasks(addDays(first, 6));
+  const all = agendaTasks(first, addDays(first, 6));
   const t = todayStr();
   return h('div', { class: 'week-view' }, Array.from({ length: 7 }, (_, i) => {
     const ds = addDays(first, i);
@@ -1463,28 +1575,35 @@ function renderWeekView() {
         h('span', { class: 'wk-num' }, date.getDate()),
         h('span', { class: 'wk-count' }, tasks.length ? String(tasks.length) : '')),
       h('div', { class: 'wk-items' },
-        tasks.length ? tasks.map((x) => agendaChip(x)) : h('span', { class: 'wk-empty' }, 'Sin tareas'),
-        h('button', { class: 'wk-add', 'aria-label': `Agregar tarea el ${friendlyDate(ds)}`,
+        tasks.length ? tasks.map((x) => agendaChip(x)) : h('span', { class: 'wk-empty' }, 'Nada'),
+        h('button', { class: 'wk-add', 'aria-label': `Agregar el ${friendlyDate(ds)}`,
           onclick: () => openTaskDialog(null, { date: ds }) }, '＋')));
   }));
 }
 
+const toMinutes = (time) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+
 function renderDayView() {
   const ds = selectedDay;
-  const all = agendaTasks(ds);
-  const tasks = tasksOfDay(all, ds);
-  const untimed = tasks.filter((x) => !x.task.time);
-  const timed = tasks.filter((x) => x.task.time);
+  const all = agendaTasks(ds, ds);
+  const items = tasksOfDay(all, ds);
+  const untimed = items.filter((x) => !x.task.time);
+  const timedTasks = items.filter((x) => x.task.time && !isEvent(x.task));
+  const timedEvents = items.filter((x) => x.task.time && isEvent(x.task)).map((x) => {
+    const start = toMinutes(x.task.time);
+    const end = x.task.endTime ? toMinutes(x.task.endTime) : start + 60;   // sin hora de fin: 1 hora
+    return { ...x, start, end: Math.max(end, start + 15) };
+  });
 
   const hourOf = (time) => Number(time.slice(0, 2));
-  const from = Math.min(6, ...timed.map((x) => hourOf(x.task.time)));
-  const to = Math.max(22, ...timed.map((x) => hourOf(x.task.time)));
+  const from = Math.min(6, ...items.filter((x) => x.task.time).map((x) => hourOf(x.task.time)));
+  const to = Math.min(23, Math.max(22, ...timedTasks.map((x) => hourOf(x.task.time)), ...timedEvents.map((x) => Math.ceil(x.end / 60) - 1)));
   const now = new Date();
   const isToday = ds === todayStr();
 
   const noTime = h('section', { class: 'day-untimed' },
     h('div', { class: 'day-panel-header' },
-      h('h3', null, 'Sin hora'),
+      h('h3', null, 'Todo el día / sin hora'),
       h('button', { class: 'btn small', onclick: () => openTaskDialog(null, { date: ds }) }, '＋ Agregar')),
     untimed.length
       ? h('ul', { class: 'task-list' }, untimed.map(({ task, ghost }) => (ghost ? ghostItem(task) : taskItem(task))))
@@ -1493,9 +1612,9 @@ function renderDayView() {
   const rows = [];
   for (let hr = from; hr <= to; hr++) {
     const time = `${pad(hr)}:00`;
-    const here = timed.filter((x) => hourOf(x.task.time) === hr);
+    const here = timedTasks.filter((x) => hourOf(x.task.time) === hr);
     const slot = h('div', {
-      class: 'tl-slot', title: `Agregar una tarea a las ${time}`,
+      class: 'tl-slot', title: `Agregar a las ${time}`,
       onclick: () => openTaskDialog(null, { date: ds, time }),
     }, here.map((x) => agendaChip(x)));
     if (isToday && now.getHours() === hr) {
@@ -1503,12 +1622,61 @@ function renderDayView() {
       line.style.top = `${(now.getMinutes() / 60) * 100}%`;
       slot.append(line);
     }
-    rows.push(h('div', { class: 'tl-row' + (isToday && hr < now.getHours() ? ' past' : '') },
+    rows.push(h('div', { class: 'tl-row' + (isToday && hr < now.getHours() ? ' past' : ''), 'data-hour': hr },
       h('div', { class: 'tl-hour' }, time), slot));
   }
+
+  // Eventos con hora: bloques del alto de su duración (si se cruzan, van lado a lado)
+  const layer = h('div', { class: 'ev-layer' });
+  const sorted = timedEvents.sort((a, b) => a.start - b.start || b.end - a.end);
+  let cluster = [], clusterEnd = -1;
+  const flush = () => {
+    const lanes = [];
+    for (const ev of cluster) {
+      let lane = lanes.findIndex((end) => end <= ev.start);
+      if (lane < 0) { lane = lanes.length; lanes.push(0); }
+      lanes[lane] = ev.end;
+      ev.lane = lane;
+    }
+    for (const ev of cluster) ev.lanes = lanes.length;
+    cluster = [];
+  };
+  for (const ev of sorted) {
+    if (ev.start >= clusterEnd && cluster.length) flush();
+    cluster.push(ev);
+    clusterEnd = Math.max(clusterEnd, ev.end);
+  }
+  flush();
+  for (const ev of sorted) {
+    const block = agendaChip(ev);
+    block.classList.add('ev-block');
+    Object.assign(block.dataset, { start: ev.start, end: Math.min(ev.end, (to + 1) * 60) });
+    block.style.left = `${(ev.lane / ev.lanes) * 100}%`;
+    block.style.width = `calc(${100 / ev.lanes}% - 3px)`;
+    layer.append(block);
+  }
+
   return h('div', { class: 'day-view' }, noTime,
-    h('section', { class: 'timeline', 'aria-label': 'Tareas por hora' }, rows),
-    h('p', { class: 'hint' }, 'Toca una hora libre para agregar una tarea a esa hora.'));
+    h('section', { class: 'timeline' + (timedEvents.length ? ' has-events' : ''), 'aria-label': 'Por hora' }, rows, layer),
+    h('p', { class: 'hint' }, 'Toca una hora libre para agregar algo a esa hora.'));
+}
+
+// Ubica los bloques de eventos según la altura real de cada hora (se llama después de dibujar)
+function layoutEventBlocks() {
+  const timeline = contentEl.querySelector('.timeline.has-events');
+  if (!timeline) return;
+  const rows = new Map([...timeline.querySelectorAll('.tl-row')].map((r) => [Number(r.dataset.hour), r]));
+  const y = (min) => {
+    const hr = Math.floor(min / 60);
+    const row = rows.get(hr) || rows.get(Math.max(...rows.keys()));
+    const frac = rows.has(hr) ? (min % 60) / 60 : 1;
+    return row.offsetTop + frac * row.offsetHeight;
+  };
+  for (const block of timeline.querySelectorAll('.ev-block')) {
+    const top = y(Number(block.dataset.start));
+    block.style.top = `${top}px`;
+    block.style.height = `${Math.max(22, y(Number(block.dataset.end)) - top - 2)}px`;
+  }
 }
 
 function moveAgenda(n) {
@@ -1560,7 +1728,9 @@ function openTaskDialog(id, defaults = {}) {
     h('option', { value: '' }, 'Sin proyecto'),
     ...data.projects.map((p) => h('option', { value: p.id }, p.name)));
 
-  $('#task-dialog-title').textContent = task ? 'Editar tarea' : 'Nueva tarea';
+  fillLabelSelect(values.labelId || (task ? '' : lastLabelId()));
+  taskForm.elements.location.value = values.location || '';
+  taskForm.elements.endTime.value = values.endTime || '';
   taskForm.elements.title.value = values.title;
   taskForm.elements.notes.value = values.notes;
   select.value = projectById(values.projectId) ? values.projectId : '';
@@ -1573,6 +1743,7 @@ function openTaskDialog(id, defaults = {}) {
   taskForm.elements.reminder.value = values.reminder == null ? '' : String(values.reminder);
   updateReminderHint();
   loadRepeatIntoForm(values.repeat || null, values.date);
+  setDialogType(isEvent(values) ? 'event' : 'task', !!task);
   dialogSteps = (values.steps || []).map((s) => ({ ...s }));
   dialogAssignees = [...(values.assignees || [])];
   dialogHidden = [...(values.hiddenFrom || [])];
@@ -1581,7 +1752,7 @@ function openTaskDialog(id, defaults = {}) {
   $('#step-new').value = '';
   renderStepsEditor();
   $('#btn-delete-task').hidden = !task;
-  $('#btn-share-task').hidden = !task;
+  $('#btn-share-task').hidden = !task || isEvent(task);
 
   taskDialog.showModal();
   taskForm.elements.title.focus();
@@ -1612,6 +1783,24 @@ taskForm.addEventListener('submit', (e) => {
     reminder: f.reminder.value === '' ? null : Number(f.reminder.value),
   };
   if (!fields.title) return;
+  if (taskForm.dataset.type === 'event') {
+    if (!fields.date) { alert('Elige la fecha del evento.'); f.date.focus(); return; }
+    if (f.endTime.value && !fields.time) { alert('Escribe a qué hora empieza el evento.'); f.time.focus(); return; }
+    if (f.endTime.value && f.endTime.value <= fields.time) {
+      alert('La hora en que termina debe ser después de la hora en que empieza.');
+      f.endTime.focus();
+      return;
+    }
+    Object.assign(fields, {
+      type: 'event', labelId: f.labelId.value, endTime: f.endTime.value, location: f.location.value.trim(),
+      projectId: '', bucketId: '', priority: 3, steps: [], assignees: [], hiddenFrom: [],
+    });
+    localStorage.setItem(LAST_LABEL_KEY, fields.labelId);
+    const old = editingTaskId && data.tasks.find((t) => t.id === editingTaskId);
+    if (old && (old.date !== fields.date || JSON.stringify(old.repeat) !== JSON.stringify(readRepeatFromForm()))) fields.repeatFrom = '';
+    return saveTaskFields(fields, f);
+  }
+  fields.type = undefined;
   // Tarea compartida cuyo proyecto no ves: si no elegiste otro, sigue en el proyecto de su dueño
   const original = editingTaskId && data.tasks.find((t) => t.id === editingTaskId);
   if (original && !fields.projectId && original.projectId && !projectById(original.projectId)) {
@@ -1622,6 +1811,11 @@ taskForm.addEventListener('submit', (e) => {
   fields.steps = sanitizeSteps(dialogSteps);
   fields.assignees = dialogAssignees;
   fields.hiddenFrom = dialogHidden;
+  saveTaskFields(fields, f);
+});
+
+// Parte común de guardar una tarea o un evento (recordatorio, repetición y guardar)
+function saveTaskFields(fields, f) {
   if (fields.reminder !== null && !fields.date) {
     alert('Para usar un recordatorio, elige primero una fecha.');
     f.date.focus();
@@ -1629,7 +1823,7 @@ taskForm.addEventListener('submit', (e) => {
   }
   fields.repeat = readRepeatFromForm();
   if (fields.repeat && !fields.date) {
-    alert('Para repetir una tarea, elige la fecha de la primera vez.');
+    alert('Para repetir, elige la fecha de la primera vez.');
     f.date.focus();
     return;
   }
@@ -1658,7 +1852,94 @@ taskForm.addEventListener('submit', (e) => {
   // La primera vez que se usa un recordatorio, pedimos permiso para notificar
   if (fields.reminder !== null) requestNotificationPermission();
   checkReminders();
+}
+
+// ---------- Tarea o Evento (en la misma ventana) ----------
+const LAST_LABEL_KEY = 'agendax-ultima-etiqueta';
+const lastLabelId = () => {
+  const id = localStorage.getItem(LAST_LABEL_KEY);
+  return labelById(id) ? id : data.labels[0]?.id || '';
+};
+
+function setDialogType(type, editing = !!editingTaskId) {
+  taskForm.dataset.type = type;
+  taskForm.querySelectorAll('.type-switch button').forEach((b) => {
+    const on = b.dataset.type === type;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+  $('#task-dialog-title').textContent = type === 'event'
+    ? (editing ? 'Editar evento' : 'Nuevo evento')
+    : (editing ? 'Editar tarea' : 'Nueva tarea');
+  taskForm.elements.title.placeholder = type === 'event' ? 'Ej.: Reunión con el contador' : '';
+  // Un evento siempre lleva fecha: si no tiene, se pone la del día que estás viendo
+  if (type === 'event' && !taskForm.elements.date.value) {
+    taskForm.elements.date.value = currentView === 'agenda' ? selectedDay : todayStr();
+    updateReminderHint();
+  }
+}
+
+function fillLabelSelect(selected) {
+  const sel = taskForm.elements.labelId;
+  sel.replaceChildren(h('option', { value: '' }, 'Sin etiqueta'),
+    ...data.labels.map((l) => h('option', { value: l.id }, l.name)));
+  sel.value = labelById(selected) ? selected : '';
+  paintLabelSelect();
+}
+function paintLabelSelect() {
+  const sel = taskForm.elements.labelId;
+  sel.style.borderLeft = `6px solid ${labelById(sel.value)?.color || 'var(--border)'}`;
+}
+taskForm.elements.labelId.addEventListener('change', paintLabelSelect);
+
+taskForm.querySelectorAll('.type-switch button').forEach((b) =>
+  b.addEventListener('click', () => setDialogType(b.dataset.type)));
+
+// ---------- Ventana de etiquetas ----------
+let editingLabels = [];
+function openLabelsDialog() {
+  editingLabels = data.labels.map((l) => ({ ...l }));
+  $('#labels-error').textContent = '';
+  renderLabelsEditor();
+  $('#labels-dialog').showModal();
+}
+function renderLabelsEditor() {
+  $('#labels-list').replaceChildren(...editingLabels.map((l, i) => {
+    const color = h('input', { type: 'color', value: l.color, 'aria-label': 'Color de la etiqueta' });
+    color.addEventListener('input', () => { l.color = color.value; });
+    const name = h('input', { value: l.name, maxlength: 40, 'aria-label': 'Nombre de la etiqueta', placeholder: 'Ej.: 👨‍👩‍👧 Familia' });
+    name.addEventListener('input', () => { l.name = name.value; });
+    const used = data.tasks.filter((t) => isEvent(t) && t.labelId === l.id).length;
+    const del = h('button', {
+      type: 'button', class: 'icon-btn small', 'aria-label': 'Borrar etiqueta', title: 'Borrar etiqueta',
+      onclick: () => {
+        if (editingLabels.length <= 1) { $('#labels-error').textContent = 'Necesitas al menos una etiqueta.'; return; }
+        if (used && !confirm(`${used} ${used === 1 ? 'evento usa' : 'eventos usan'} esta etiqueta. Si la borras, quedarán sin etiqueta. ¿Borrar?`)) return;
+        editingLabels.splice(i, 1);
+        renderLabelsEditor();
+      },
+    }, '🗑️');
+    return h('li', null, color, name, h('span', { class: 'muted small' }, used ? String(used) : ''), del);
+  }));
+}
+$('#btn-add-label').addEventListener('click', () => {
+  if (editingLabels.length >= 20) return;
+  editingLabels.push({ id: uid(), name: '', color: COLORS[editingLabels.length % COLORS.length] });
+  renderLabelsEditor();
+  $('#labels-list').lastElementChild?.querySelector('input:not([type=color])')?.focus();
 });
+$('#labels-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const clean = editingLabels.filter((l) => l.name.trim()).map((l) => ({ id: l.id, name: l.name.trim().slice(0, 40), color: safeColor(l.color) }));
+  if (!clean.length) { $('#labels-error').textContent = 'Necesitas al menos una etiqueta con nombre.'; return; }
+  data.labels = clean;
+  for (const t of data.tasks) if (isEvent(t) && t.labelId && !labelById(t.labelId)) t.labelId = '';
+  saveData();
+  $('#labels-dialog').close();
+  if (taskDialog.open) fillLabelSelect(taskForm.elements.labelId.value);
+  render();
+});
+$('#btn-labels').addEventListener('click', openLabelsDialog);
 
 // ---------- Ocultar un depósito completo ----------
 let hidingBucket = null;           // { projectId, bucketId, names }
@@ -2076,6 +2357,7 @@ function reminderChip(task) {
 function checkReminders() {
   const now = Date.now();
   let changed = false;
+  if (rollRecurringEvents()) changed = true;
   for (const task of data.tasks) {
     const at = reminderTime(task);
     if (at == null || task.reminderSent || at > now) continue;
@@ -2086,9 +2368,29 @@ function checkReminders() {
   if (changed) { saveData(); render(); }
 }
 
+// Un evento que se repite, cuando ya pasó, avanza a su próxima fecha (así su aviso vuelve a sonar).
+// "repeatFrom" guarda la primera fecha, para seguir viéndolo en los días anteriores de la Agenda.
+function rollRecurringEvents() {
+  const today = todayStr();
+  let changed = false;
+  for (const t of data.tasks) {
+    if (!isEvent(t) || !t.repeat || !t.date || t.date >= today) continue;
+    let next = t.date;
+    for (let i = 0; next && next < today && i < 5000; i++) next = nextOccurrence(next, t.repeat);
+    if (!next) continue;            // la serie ya terminó
+    t.repeatFrom ||= t.date;
+    t.date = next;
+    t.reminderSent = false;
+    t.snoozeUntil = null;
+    changed = true;
+  }
+  return changed;
+}
+
 function fireReminder(task, late) {
-  const body = (late ? 'Atrasado · ' : '') +
-    (task.date ? friendlyDate(task.date) + (task.time ? ' a las ' + task.time : '') : '');
+  const body = (late ? 'Atrasado · ' : '') + (isEvent(task)
+    ? `📅 ${friendlyDate(task.date)} · ${timeRange(task)}${task.location ? ' · 📍 ' + task.location : ''}`
+    : (task.date ? friendlyDate(task.date) + (task.time ? ' a las ' + task.time : '') : ''));
   showToast(task, body);
   playBeep();
   const appInFront = document.visibilityState === 'visible' && document.hasFocus();
@@ -2106,7 +2408,7 @@ async function showSystemNotification(task, body) {
     requireInteraction: true,     // se queda visible hasta que la atiendas
     data: { taskId: task.id },
     actions: [
-      { action: 'done', title: '✓ Completar' },
+      ...(isEvent(task) ? [] : [{ action: 'done', title: '✓ Completar' }]),
       { action: 'snooze', title: `⏰ Posponer ${SNOOZE_MINUTES} min` },
     ],
   };
@@ -2129,7 +2431,7 @@ function showToast(task, body) {
       h('strong', null, '🔔 ' + task.title),
       body ? h('span', null, body) : null),
     h('div', { class: 'toast-actions' },
-      h('button', { class: 'btn small primary', onclick: () => { close(); handleReminderAction('done', task.id); } }, '✓ Completar'),
+      isEvent(task) ? null : h('button', { class: 'btn small primary', onclick: () => { close(); handleReminderAction('done', task.id); } }, '✓ Completar'),
       h('button', { class: 'btn small', onclick: () => { close(); handleReminderAction('snooze', task.id); } }, `⏰ ${SNOOZE_MINUTES} min`),
       h('button', { class: 'icon-btn small', 'aria-label': 'Cerrar aviso', onclick: close }, '✕')));
   toast.dataset.taskId = task.id;
@@ -2166,7 +2468,7 @@ function handleReminderAction(action, taskId) {
   if (!task) return;
   document.querySelector(`.toast[data-task-id="${taskId}"]`)?.remove();
   if (action === 'done') {
-    if (!task.done) toggleTask(taskId);
+    if (!task.done && !isEvent(task)) toggleTask(taskId);
   } else if (action === 'snooze') {
     updateTask(taskId, { snoozeUntil: Date.now() + SNOOZE_MINUTES * 60 * 1000, reminderSent: false });
   } else {
@@ -2368,6 +2670,9 @@ document.querySelectorAll('[data-close]').forEach((b) =>
   b.addEventListener('click', () => b.closest('dialog').close()));
 document.querySelectorAll('dialog').forEach((d) =>
   d.addEventListener('click', (e) => { if (e.target === d) d.close(); }));
+
+// Si cambia el tamaño de la pantalla, los bloques de eventos se vuelven a ubicar
+window.addEventListener('resize', () => { if (currentView === 'agenda' && agendaMode === 'day') layoutEventBlocks(); });
 
 // Menú lateral en celular
 function closeSidebar() {
