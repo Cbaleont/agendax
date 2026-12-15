@@ -24,7 +24,8 @@ import { rateLimit } from 'express-rate-limit';
 import bcrypt from 'bcryptjs';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, statSync, unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -758,10 +759,33 @@ app.get('/api/admin/resumen', needUser, (req, res) => {
     const end = now - (11 - i) * 7 * 864e5, start = end - 7 * 864e5;
     return { end, n: users.filter((u) => u.createdAt > start && u.createdAt <= end).length };
   });
+  let dbBytes = 0;
+  for (const f of [DB_PATH, DB_PATH + '-wal']) { try { dbBytes += statSync(f).size; } catch { /* sin archivo */ } }
   res.json({
     total: users.length, new7: since(7), new30: since(30), active7: active(7),
-    weeks, users,
+    weeks, users, dbBytes,
   });
+});
+
+// Copia completa de la base de datos (solo el administrador), para guardarla en su disco.
+// VACUUM INTO hace una copia ordenada y coherente aunque la app se esté usando.
+const backupLimit = rateLimit({
+  windowMs: 60 * 60 * 1000, limit: 10, standardHeaders: 'draft-8', legacyHeaders: false,
+  message: { error: 'Demasiadas copias seguidas. Espera un rato.' },
+});
+app.get('/api/admin/copia', backupLimit, needUser, (req, res) => {
+  if (q.adminId.get().id !== req.user.id) return res.status(403).json({ error: 'Solo para el administrador.' });
+  const file = join(tmpdir(), `agendax-copia-${Date.now()}-${randomBytes(4).toString('hex')}.db`);
+  try {
+    db.prepare('VACUUM INTO ?').run(file);
+  } catch (err) {
+    console.error('Copia de seguridad:', err.message);
+    return res.status(500).json({ error: 'No se pudo hacer la copia.' });
+  }
+  const d = new Date();
+  const name = `agendax-copia-${d.toISOString().slice(0, 10)}.db`;
+  res.set('Cache-Control', 'no-store');
+  res.download(file, name, () => { try { unlinkSync(file); } catch { /* ya no está */ } });
 });
 
 app.use('/api', (_req, res) => res.status(404).json({ error: 'No existe' }));

@@ -988,10 +988,17 @@ function renderAdmin() {
     h('td', { class: 'num' }, String(u.projects)),
     h('td', { class: 'num' }, String(u.tasks)),
     h('td', { class: 'num' }, `${u.sharesOut} / ${u.sharesIn}`)));
+  const mb = (d.dbBytes || 0) / 1048576;
   return h('div', { class: 'admin' },
     h('div', { class: 'stat-row' },
       tile(d.total, 'cuentas en total'), tile(d.new7, 'nuevas esta semana'),
       tile(d.new30, 'nuevas en 30 días'), tile(d.active7, 'usaron la app esta semana')),
+    h('section', { class: 'admin-card backup-card' },
+      h('h3', null, '💾 Copia de seguridad'),
+      h('p', null, 'La base de datos ocupa ', h('strong', null, mb < 0.1 ? 'menos de 0,1 MB' : mb.toFixed(1).replace('.', ',') + ' MB'), '.'),
+      h('p', { class: 'muted small' }, 'La copia tiene los datos de todas las cuentas (nombres, celulares y tareas). ' +
+        'Guárdala en un disco que solo tú uses; no la compartas ni la subas a internet. Recomendado: una vez por semana.'),
+      h('a', { class: 'btn primary', href: '/api/admin/copia', download: '' }, '⬇️ Descargar copia')),
     h('section', { class: 'admin-card' }, h('h3', null, 'Cuentas nuevas por semana'), bars),
     h('section', { class: 'admin-card' }, h('h3', null, 'Cuentas'),
       h('div', { class: 'table-wrap' }, h('table', { class: 'admin-table' },

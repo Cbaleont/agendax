@@ -158,3 +158,10 @@ hace falta un servidor de notificaciones push (paso de sincronización).
 - En un proyecto, la vista **👥 Por persona** muestra una columna por persona.
 - Se recuerda la elección (por separado para proyectos y Agenda) y se ve el aviso
   "Mostrando: … · Quitar filtro".
+
+## Copia de seguridad (administrador)
+
+- En el Panel de cuentas: **⬇️ Descargar copia** baja `agendax-copia-AAAA-MM-DD.db`
+  (toda la base de datos, hecha con `VACUUM INTO`; solo la primera cuenta puede).
+- Tiene datos de todas las personas: guardarla en un disco privado, nunca en git.
+- Para restaurar: detener el servicio y poner ese archivo como `/data/agendax.db`.

@@ -29,3 +29,7 @@ data/
 # Imágenes sueltas en la carpeta principal (el logo oficial está en public/icons)
 /*.png
 *.bak
+
+# Copias de seguridad del panel de admin (datos de todas las cuentas)
+agendax-copia-*.db
+*.db

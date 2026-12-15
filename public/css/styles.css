@@ -757,3 +757,5 @@ dialog .step-new { font-size: 14px; border-style: dashed; }
 .bucket-name.static { cursor: default; }
 .bucket-name.static:hover { background: none; }
 .content-actions { flex-wrap: wrap; align-items: center; }
+.backup-card p { margin: 4px 0 10px; }
+.backup-card .btn { display: inline-block; text-decoration: none; }
