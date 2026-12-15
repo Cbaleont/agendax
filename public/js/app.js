@@ -542,6 +542,7 @@ function addTask(fields) {
   data.tasks.push(task);
   saveData();
   render();
+  return task;
 }
 
 // Una tarea no guarda datos de evento (y un evento no guarda los vacíos)
@@ -1635,7 +1636,8 @@ function agendaChip({ task, ghost }, showTime = true) {
         : showTime && task.time ? h('span', { class: 'ag-time' }, task.time) : null,
       h('span', { class: 'ag-title' }, task.title),
       event ? h('span', { class: 'ag-project' }, [labelName(task), task.location && '📍 ' + task.location,
-        !isMine('task', task.id) && '✍️ ' + ownerOf('task', task.id)].filter(Boolean).join(' · '))
+        !isMine('task', task.id) && '✍️ ' + ownerOf('task', task.id),
+        isMine('task', task.id) && itemMeta('task', task.id)?.shared && '👥 ' + itemMeta('task', task.id).shared].filter(Boolean).join(' · '))
         : project ? h('span', { class: 'ag-project' }, project.name) : null));
   el.style.borderLeftColor = event ? labelColor(task) : project?.color || '';
   if (event) el.style.setProperty('--label', labelColor(task));
@@ -1925,6 +1927,7 @@ function openTaskDialog(id, defaults = {}) {
   renderStepsEditor();
   $('#btn-delete-task').hidden = !task;
   $('#btn-share-task').hidden = !task;
+  renderGuests(task);
 
   taskDialog.showModal();
   taskForm.elements.title.focus();
@@ -1987,6 +1990,7 @@ taskForm.addEventListener('submit', (e) => {
 });
 
 // Parte común de guardar una tarea o un evento (recordatorio, repetición y guardar)
+let shareAfterSave = false;   // "Invitar" en un evento: se guarda y se abre Compartir
 function saveTaskFields(fields, f) {
   if (fields.reminder !== null && !fields.date) {
     alert('Para usar un recordatorio, elige primero una fecha.');
@@ -2017,14 +2021,53 @@ function saveTaskFields(fields, f) {
     fields.order = bucketTasks(fields.projectId, fields.bucketId).length;
   }
 
+  let savedId = editingTaskId;
   if (editingTaskId) updateTask(editingTaskId, fields);
-  else addTask(fields);
+  else savedId = addTask(fields).id;
   taskDialog.close();
+  if (shareAfterSave) {
+    shareAfterSave = false;
+    setTimeout(() => openShareDialog('task', savedId));
+  }
 
   // La primera vez que se usa un recordatorio, pedimos permiso para notificar
   if (fields.reminder !== null) requestNotificationPermission();
   checkReminders();
 }
+
+// ---------- Invitados de un evento ----------
+// Muestra con quién está compartido el evento (y el botón para invitar)
+let guestsReq = 0;
+function renderGuests(task) {
+  const list = $('#guests-list'), btn = $('#btn-guests');
+  const logged = typeof syncState !== 'undefined' && syncState;
+  const req = ++guestsReq;
+  if (!logged) { list.textContent = 'Entra con tu cuenta para invitar personas.'; btn.textContent = '＋ Invitar'; return; }
+  if (!task) { list.textContent = 'Nadie todavía.'; btn.textContent = '＋ Invitar'; return; }
+  if (!isMine('task', task.id)) {
+    list.textContent = 'Te lo compartió ' + ownerOf('task', task.id) + '.';
+    btn.textContent = 'Ver invitados';
+    return;
+  }
+  const n = itemMeta('task', task.id)?.shared || 0;
+  btn.textContent = n ? '👥 Invitar / ver' : '＋ Invitar';
+  if (!n) { list.textContent = 'Nadie todavía.'; return; }
+  list.textContent = `${n} ${n === 1 ? 'persona' : 'personas'}`;
+  api('compartir/miembros', { kind: 'task', id: task.id }).then((info) => {
+    if (req !== guestsReq) return;
+    learnNames(info.names);
+    if (info.members.length) list.textContent = 'Con: ' + info.members.map(displayName).join(', ');
+  }).catch(() => { /* sin internet: queda la cantidad */ });
+}
+
+$('#btn-guests').addEventListener('click', () => {
+  const title = taskForm.elements.title;
+  if (!title.value.trim()) { alert('Escribe primero el nombre del evento.'); title.focus(); return; }
+  // Se guarda el evento (también si es nuevo) y se abre la ventana para invitar
+  shareAfterSave = true;
+  taskForm.requestSubmit(taskForm.querySelector('button[type=submit]'));
+  if (taskDialog.open) shareAfterSave = false;   // no se pudo guardar (faltaba la fecha, etc.)
+});
 
 // ---------- Tarea o Evento (en la misma ventana) ----------
 const LAST_LABEL_KEY = 'agendax-ultima-etiqueta';

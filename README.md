@@ -55,7 +55,8 @@ después nadie más puede registrarse.
 - En la Agenda, tocar una etiqueta la esconde o la muestra (también "Tareas").
 - Las etiquetas se guardan en el servidor como piezas `label` (id con el usuario,
   p. ej. `lbl-trabajo-593991234567`, para no chocar entre personas).
-- **Compartir un evento**: 👥 Compartir dentro del evento (celular o WhatsApp).
+- **Compartir un evento**: campo **👥 Invitados** debajo de Lugar (también en un evento nuevo:
+  se guarda solo y se abre Compartir). Muestra "Con: …"; en la Agenda sale 👥 y la cantidad.
 - **Compartir una etiqueta**: 👥 en ✏️ Etiquetas; la otra persona ve y edita todos
   los eventos de esa etiqueta (un evento "cuelga" de su etiqueta en el servidor).
 
