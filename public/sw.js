@@ -2,7 +2,7 @@
 // Estrategia "primero la red": si hay conexión usa la versión más nueva,
 // y si no la hay, usa la copia guardada.
 
-const CACHE = 'agendax-v24';
+const CACHE = 'agendax-v25';
 const ASSETS = [
   './', 'index.html', 'css/styles.css', 'js/app.js', 'js/sync.js', 'js/install.js', 'manifest.json',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
@@ -40,6 +40,12 @@ self.addEventListener('notificationclick', (e) => {
   e.notification.close();
   const taskId = e.notification.data?.taskId;
   const action = e.action || 'open';
+  // "Unirse": abre la reunión directamente (solo enlaces https)
+  const joinUrl = e.notification.data?.joinUrl;
+  if (action === 'join' && typeof joinUrl === 'string' && joinUrl.startsWith('https://')) {
+    e.waitUntil(self.clients.openWindow(joinUrl));
+    return;
+  }
 
   e.waitUntil((async () => {
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });

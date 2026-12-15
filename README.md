@@ -190,3 +190,10 @@ hace falta un servidor de notificaciones push (paso de sincronización).
   tareas propias pendientes y la barra de abajo tiene **👥 Compartir**.
 - Por celular (`/api/compartir/varias`) o con **un solo enlace** (`/api/invitar` con `ids`,
   guardado en `invites.task_ids`). La persona ve solo esas tareas, no el proyecto.
+
+## Enlace de la reunión (eventos)
+
+- Campo **🎥 Enlace de la reunión** (`meetingUrl`, solo `https://`). Si se pega en Lugar, se mueve solo.
+- Botón **Unirse a Zoom/Meet/Teams…** en las tarjetas, la Agenda y el recordatorio
+  (también en la notificación del sistema: acción `join` en `sw.js`).
+- Los enlaces https en Notas se pueden tocar. Todo enlace se revisa otra vez al mostrarlo.

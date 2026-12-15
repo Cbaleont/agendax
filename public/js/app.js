@@ -213,6 +213,8 @@ function eventFields(t, isTime, isDate) {
   if (isTime(t.endTime)) out.endTime = t.endTime;
   if (typeof t.location === 'string' && t.location.trim()) out.location = t.location.trim().slice(0, 200);
   if (isDate(t.repeatFrom)) out.repeatFrom = t.repeatFrom;
+  // Enlace de la reunión: solo https (se vuelve a revisar al mostrarlo)
+  if (typeof t.meetingUrl === 'string' && /^https:\/\/\S+$/.test(t.meetingUrl) && t.meetingUrl.length <= 600) out.meetingUrl = t.meetingUrl;
   // Nombre y color de la etiqueta, para quien ve el evento compartido sin tener la etiqueta
   if (typeof t.labelName === 'string' && t.labelName) out.labelName = t.labelName.slice(0, 40);
   if (typeof t.labelColor === 'string' && /^#[0-9a-f]{6}$/i.test(t.labelColor)) out.labelColor = t.labelColor;
@@ -547,7 +549,7 @@ function addTask(fields) {
 
 // Una tarea no guarda datos de evento (y un evento no guarda los vacíos)
 function cleanEventKeys(task) {
-  const keys = ['labelId', 'endTime', 'location', 'repeatFrom', 'labelName', 'labelColor'];
+  const keys = ['labelId', 'endTime', 'location', 'repeatFrom', 'labelName', 'labelColor', 'meetingUrl'];
   if (task.type !== 'event') { delete task.type; keys.forEach((k) => delete task[k]); return; }
   for (const k of keys) if (task[k] === '' || task[k] == null) delete task[k];
   if (task.labelId === undefined) task.labelId = '';
@@ -851,12 +853,53 @@ function renderHeader() {
 }
 
 // Tarjeta de un evento: sin cuadro para completar; color e ícono de su etiqueta
+/* ---------- Enlace de la reunión (Zoom, Meet, Teams…) ---------- */
+// Solo enlaces https válidos: así nadie puede meter algo peligroso en un evento compartido
+function safeUrl(text) {
+  if (typeof text !== 'string' || !text.trim() || text.length > 600) return null;
+  try {
+    const u = new URL(text.trim());
+    return u.protocol === 'https:' && u.hostname.includes('.') ? u : null;
+  } catch { return null; }
+}
+const MEETING_APPS = [
+  [/(^|\.)zoom\.(us|com)$/, 'Zoom'], [/^meet\.google\.com$/, 'Meet'],
+  [/(^|\.)teams\.(microsoft|live)\.com$/, 'Teams'], [/(^|\.)webex\.com$/, 'Webex'],
+  [/^(chat\.whatsapp\.com|wa\.me|call\.whatsapp\.com)$/, 'WhatsApp'], [/(^|\.)jit\.si$/, 'Jitsi'],
+];
+const meetingApp = (u) => MEETING_APPS.find(([re]) => re.test(u.hostname))?.[1] || '';
+const hostOf = (u) => u.hostname.replace(/^www\./, '');
+// Botón "🎥 Unirse a Zoom" (se abre la app de Zoom si está instalada)
+function joinButton(task, compact = false) {
+  const u = isEvent(task) && safeUrl(task.meetingUrl);
+  if (!u) return null;
+  const app = meetingApp(u);
+  return h('a', {
+    class: 'join-btn' + (compact ? ' compact' : ''), href: u.href, target: '_blank', rel: 'noopener noreferrer',
+    title: 'Abrir ' + hostOf(u), onclick: (e) => e.stopPropagation(),
+  }, compact ? '🎥' : `🎥 Unirse${app ? ' a ' + app : ''}`, compact ? null : h('small', null, hostOf(u)));
+}
+// Texto con los enlaces https convertidos en enlaces tocables
+function linkify(text) {
+  const parts = String(text).split(/(https:\/\/[^\s<>"]+)/g);
+  return parts.map((part, i) => {
+    if (i % 2 === 0) return part;
+    const clean = part.replace(/[.,;:)!?]+$/, '');
+    const u = safeUrl(clean);
+    const rest = part.slice(clean.length);
+    if (!u) return part;
+    return [h('a', { href: u.href, target: '_blank', rel: 'noopener noreferrer', class: 'note-link',
+      onclick: (e) => e.stopPropagation() }, clean), rest];
+  }).flat();
+}
+
 function eventItem(task) {
   const li = h('li', { class: 'task event-card' },
     h('span', { class: 'event-dot', 'aria-hidden': 'true' }, '📅'),
     h('div', { class: 'task-body', onclick: () => openTaskDialog(task.id) },
       h('div', { class: 'task-title' }, task.title),
-      task.notes ? h('div', { class: 'task-notes' }, task.notes) : null,
+      task.notes ? h('div', { class: 'task-notes' }, ...linkify(task.notes)) : null,
+      joinButton(task),
       h('div', { class: 'task-meta' },
         h('span', { class: 'chip' }, '🕒 ' + timeRange(task)),
         labelName(task) ? h('span', { class: 'chip label-chip' }, h('span', { class: 'label-swatch' }), labelName(task)) : null,
@@ -928,7 +971,7 @@ function taskItem(task) {
     }),
     h('div', { class: 'task-body', onclick: () => openTaskDialog(task.id) },
       h('div', { class: 'task-title' }, task.title),
-      task.notes ? h('div', { class: 'task-notes' }, task.notes) : null,
+      task.notes ? h('div', { class: 'task-notes' }, ...linkify(task.notes)) : null,
       h('div', { class: 'task-meta' },
         task.date ? h('span', { class: 'chip' + (overdue ? ' overdue' : '') },
           '📅 ' + friendlyDate(task.date) + (task.time ? ' · ' + task.time : '')) : null,
@@ -1634,7 +1677,7 @@ function agendaChip({ task, ghost }, showTime = true) {
     h('span', { class: 'ag-text' },
       event ? h('span', { class: 'ag-time' }, timeRange(task))
         : showTime && task.time ? h('span', { class: 'ag-time' }, task.time) : null,
-      h('span', { class: 'ag-title' }, task.title),
+      h('span', { class: 'ag-title' }, task.title, event ? joinButton(task, true) : null),
       event ? h('span', { class: 'ag-project' }, [labelName(task), task.location && '📍 ' + task.location,
         !isMine('task', task.id) && '✍️ ' + ownerOf('task', task.id),
         isMine('task', task.id) && itemMeta('task', task.id)?.shared && '👥 ' + itemMeta('task', task.id).shared].filter(Boolean).join(' · '))
@@ -1904,6 +1947,8 @@ function openTaskDialog(id, defaults = {}) {
 
   fillLabelSelect(values.labelId || (task ? '' : lastLabelId()));
   taskForm.elements.location.value = values.location || '';
+  taskForm.elements.meetingUrl.value = values.meetingUrl || '';
+  renderJoinPreview();
   taskForm.elements.endTime.value = values.endTime || '';
   taskForm.elements.title.value = values.title;
   taskForm.elements.notes.value = values.notes;
@@ -1966,8 +2011,17 @@ taskForm.addEventListener('submit', (e) => {
       f.endTime.focus();
       return;
     }
+    // Si pegaste el enlace en "Lugar", pasa al campo del enlace
+    let location = f.location.value.trim(), meetingUrl = f.meetingUrl.value.trim();
+    const inPlace = location.match(/https:\/\/\S+/);
+    if (inPlace && !meetingUrl) { meetingUrl = inPlace[0]; location = location.replace(inPlace[0], '').trim(); }
+    if (meetingUrl && !safeUrl(meetingUrl)) {
+      alert('El enlace de la reunión debe empezar con https:// (cópialo completo desde Zoom, Meet o Teams).');
+      f.meetingUrl.focus();
+      return;
+    }
     Object.assign(fields, {
-      type: 'event', labelId: f.labelId.value, endTime: f.endTime.value, location: f.location.value.trim(),
+      type: 'event', labelId: f.labelId.value, endTime: f.endTime.value, location, meetingUrl: meetingUrl ? safeUrl(meetingUrl).href : '',
       projectId: '', bucketId: '', priority: 3, steps: [], assignees: [], hiddenFrom: [],
     });
     localStorage.setItem(LAST_LABEL_KEY, fields.labelId);
@@ -2034,6 +2088,19 @@ function saveTaskFields(fields, f) {
   if (fields.reminder !== null) requestNotificationPermission();
   checkReminders();
 }
+
+// Debajo del campo del enlace: a dónde lleva y botón para probarlo
+function renderJoinPreview() {
+  const box = $('#meeting-preview');
+  const text = taskForm.elements.meetingUrl.value.trim();
+  const u = safeUrl(text);
+  if (!text) { box.replaceChildren(); return; }
+  if (!u) { box.replaceChildren(h('span', { class: 'form-error' }, 'Debe empezar con https://')); return; }
+  const app = meetingApp(u);
+  box.replaceChildren(h('span', null, `${app ? '🎥 ' + app : '🔗 Enlace'} · lleva a `, h('strong', null, hostOf(u))),
+    h('a', { href: u.href, target: '_blank', rel: 'noopener noreferrer', class: 'link-btn' }, 'Probar'));
+}
+taskForm.elements.meetingUrl.addEventListener('input', renderJoinPreview);
 
 // ---------- Invitados de un evento ----------
 // Muestra con quién está compartido el evento (y el botón para invitar)
@@ -2655,8 +2722,9 @@ async function showSystemNotification(task, body) {
     badge: 'icons/icon-192.png',
     tag: task.id,                 // evita duplicados de la misma tarea
     requireInteraction: true,     // se queda visible hasta que la atiendas
-    data: { taskId: task.id },
+    data: { taskId: task.id, joinUrl: isEvent(task) ? safeUrl(task.meetingUrl)?.href || '' : '' },
     actions: [
+      ...(isEvent(task) && safeUrl(task.meetingUrl) ? [{ action: 'join', title: '🎥 Unirse' }] : []),
       ...(isEvent(task) ? [] : [{ action: 'done', title: '✓ Completar' }]),
       { action: 'snooze', title: `⏰ Posponer ${SNOOZE_MINUTES} min` },
     ],
@@ -2680,6 +2748,9 @@ function showToast(task, body) {
       h('strong', null, '🔔 ' + task.title),
       body ? h('span', null, body) : null),
     h('div', { class: 'toast-actions' },
+      isEvent(task) && safeUrl(task.meetingUrl)
+        ? h('a', { class: 'btn small primary', href: safeUrl(task.meetingUrl).href, target: '_blank', rel: 'noopener noreferrer', onclick: close },
+          '🎥 Unirse' + (meetingApp(safeUrl(task.meetingUrl)) ? ' a ' + meetingApp(safeUrl(task.meetingUrl)) : '')) : null,
       isEvent(task) ? null : h('button', { class: 'btn small primary', onclick: () => { close(); handleReminderAction('done', task.id); } }, '✓ Completar'),
       h('button', { class: 'btn small', onclick: () => { close(); handleReminderAction('snooze', task.id); } }, `⏰ ${SNOOZE_MINUTES} min`),
       h('button', { class: 'icon-btn small', 'aria-label': 'Cerrar aviso', onclick: close }, '✕')));
