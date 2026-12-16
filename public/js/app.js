@@ -895,7 +895,7 @@ function linkify(text) {
 
 function eventItem(task) {
   const li = h('li', { class: 'task event-card' },
-    h('span', { class: 'event-dot', 'aria-hidden': 'true' }, '📅'),
+    h('span', { class: 'event-dot', 'aria-hidden': 'true' }, calIcon(task.date)),
     h('div', { class: 'task-body', onclick: () => openDetail(task.id) },
       h('div', { class: 'task-title' }, task.title),
       task.notes ? h('div', { class: 'task-notes' }, ...linkify(task.notes)) : null,
@@ -903,7 +903,7 @@ function eventItem(task) {
       h('div', { class: 'task-meta' },
         h('span', { class: 'chip' }, '🕒 ' + timeRange(task)),
         labelName(task) ? h('span', { class: 'chip label-chip' }, h('span', { class: 'label-swatch' }), labelName(task)) : null,
-        task.location ? h('span', { class: 'chip' }, '📍 ' + task.location) : null,
+        task.location ? h('span', { class: 'chip' }, (isVirtualPlace(task) ? '💻 ' : '📍 ') + task.location) : null,
         task.repeat ? h('span', { class: 'chip', title: describeRepeat(task.repeat) }, '🔁 ' + shortRepeat(task.repeat)) : null,
         isMine('task', task.id) ? null : h('span', { class: 'chip shared-chip', title: 'Creado por ' + ownerOf('task', task.id) }, '✍️ ' + ownerOf('task', task.id)),
         isMine('task', task.id) && itemMeta('task', task.id)?.shared ? h('span', { class: 'chip shared-chip' }, '👥 Compartido') : null,
@@ -925,7 +925,7 @@ function selectItem(task) {
     h('div', { class: 'task-body' },
       h('div', { class: 'task-title' }, task.title),
       h('div', { class: 'task-meta' },
-        task.date ? h('span', { class: 'chip' }, '📅 ' + friendlyDate(task.date)) : null,
+        task.date ? h('span', { class: 'chip' }, miniCal(), friendlyDate(task.date)) : null,
         p && !currentView.startsWith('project:') ? h('span', { class: 'chip' }, folderIcon(p.color), p.name) : null,
         ok ? null : h('span', { class: 'chip' }, isMine('task', task.id) ? '✅ completada' : '✍️ de ' + ownerOf('task', task.id)))));
 }
@@ -974,7 +974,7 @@ function taskItem(task) {
       task.notes ? h('div', { class: 'task-notes' }, ...linkify(task.notes)) : null,
       h('div', { class: 'task-meta' },
         task.date ? h('span', { class: 'chip' + (overdue ? ' overdue' : '') },
-          '📅 ' + friendlyDate(task.date) + (task.time ? ' · ' + task.time : '')) : null,
+          miniCal(), friendlyDate(task.date) + (task.time ? ' · ' + task.time : '')) : null,
         p && !currentView.startsWith('project:') ? h('span', { class: 'chip' }, folderIcon(p.color),
           p.name + (p.buckets.length > 1 ? ' › ' + (bucketById(p.id, task.bucketId)?.name || '') : '')) : null,
         task.priority < 3 ? h('span', { class: 'chip' }, PRIORITY_LABEL[task.priority]) : null,
@@ -1203,7 +1203,7 @@ function renderContent() {
     const overdue = sortTasks(pending().filter((x) => x.date && x.date < t));
     const today = sortTasks(pending().filter((x) => x.date === t));
     const events = eventsOn(t);
-    if (events.length) nodes.push(group('📅 Eventos de hoy', events));
+    if (events.length) nodes.push(group([miniCal(), 'Eventos de hoy'], events));
     if (overdue.length) nodes.push(group('Atrasadas', overdue, { overdue: true }));
     if (today.length) nodes.push(group('Para hoy', today));
     if (!overdue.length && !today.length && !events.length) nodes.push(emptyState('🎉', '¡Nada pendiente para hoy!'));
@@ -1678,7 +1678,7 @@ function agendaChip({ task, ghost }, showTime = true) {
       event ? h('span', { class: 'ag-time' }, timeRange(task))
         : showTime && task.time ? h('span', { class: 'ag-time' }, task.time) : null,
       h('span', { class: 'ag-title' }, task.title, event ? joinButton(task, true) : null),
-      event ? h('span', { class: 'ag-project' }, [labelName(task), task.location && '📍 ' + task.location,
+      event ? h('span', { class: 'ag-project' }, [labelName(task), task.location && (isVirtualPlace(task) ? '💻 ' : '📍 ') + task.location,
         !isMine('task', task.id) && '✍️ ' + ownerOf('task', task.id),
         isMine('task', task.id) && itemMeta('task', task.id)?.shared && '👥 ' + itemMeta('task', task.id).shared].filter(Boolean).join(' · '))
         : project ? h('span', { class: 'ag-project' }, project.name) : null));
@@ -2119,6 +2119,20 @@ document.addEventListener('focusin', (e) => {
   setTimeout(() => e.target.scrollIntoView({ block: 'nearest' }), 300);
 });
 
+/* ---------- Calendarito con el mes y el día reales (en vez del emoji 📅) ---------- */
+const MONTHS_SHORT = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
+function calIcon(ds) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ds || '');
+  if (!m) return miniCal();
+  return h('span', { class: 'cal-ico', 'aria-hidden': 'true' },
+    h('span', { class: 'cal-m' }, MONTHS_SHORT[Number(m[2]) - 1]), h('span', { class: 'cal-d' }, String(Number(m[3]))));
+}
+// Icono de calendario sin fecha, para los espacios pequeños
+const miniCal = () => h('span', { class: 'cal-ico mini', 'aria-hidden': 'true' }, h('span', { class: 'cal-m' }), h('span', { class: 'cal-d' }));
+// Lugares que no son un sitio físico: ahí no tiene sentido "Cómo llegar"
+const VIRTUAL_PLACE = /\b(zoo?mm?|meet|google meet|teams|webex|jitsi|skype|whats ?app|virtual|online|en l[ií]nea|videollamada|llamada|remot[oa])\b/i;
+const isVirtualPlace = (task) => VIRTUAL_PLACE.test(task.location || '') || (!!safeUrl(task.meetingUrl) && !/\d|,|calle|av\.?|avenida|oficina|piso|edificio|sala/i.test(task.location || '') && (task.location || '').trim().split(/\s+/).length <= 2);
+
 /* ---------- Ficha: ver un evento o una tarea completos, sin editar ---------- */
 let detailId = null;
 const detailDialog = $('#detail-dialog');
@@ -2152,7 +2166,7 @@ function renderDetail(task) {
   // Encabezado
   const head = h('div', { class: 'detail-head' },
     h('span', { class: 'detail-grip', 'aria-hidden': 'true' }),
-    h('h2', { class: 'detail-title' + (task.done ? ' done' : '') }, (event ? '📅 ' : task.done ? '✅ ' : '') + task.title),
+    h('h2', { class: 'detail-title' + (task.done ? ' done' : '') }, event ? calIcon(task.date) : null, (task.done ? '✅ ' : '') + task.title),
     event && labelName(task) ? h('span', { class: 'chip label-chip' }, h('span', { class: 'label-swatch' }), labelName(task)) : null,
     !event && p ? h('span', { class: 'chip' }, folderIcon(p.color),
       p.name + (p.buckets.length > 1 ? ' › ' + (bucketById(p.id, task.bucketId)?.name || '') : '')) : null);
@@ -2164,14 +2178,14 @@ function renderDetail(task) {
     const when = event ? `${longDate(task.date)} · ${timeRange(task)}${duration(task)}`
       : longDate(task.date) + (task.time ? ' · ' + task.time : '');
     const overdue = !task.done && task.date < todayStr();
-    nodes.push(row('📅', h('span', { class: overdue ? 'overdue-text' : '' }, when + (overdue ? ' · atrasada' : ''))));
-  } else if (!event) nodes.push(row('📅', h('span', { class: 'muted' }, 'Sin fecha')));
+    nodes.push(row(calIcon(task.date), h('span', { class: overdue ? 'overdue-text' : '' }, when + (overdue ? ' · atrasada' : ''))));
+  } else if (!event) nodes.push(row(miniCal(), h('span', { class: 'muted' }, 'Sin fecha')));
 
   if (event && task.location) {
-    nodes.push(row('📍', task.location, ' · ', h('a', {
+    nodes.push(row(isVirtualPlace(task) ? '💻' : '📍', task.location, isVirtualPlace(task) ? null : [' · ', h('a', {
       href: 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(task.location),
       target: '_blank', rel: 'noopener noreferrer', class: 'note-link',
-    }, 'Cómo llegar')));
+    }, 'Cómo llegar')]));
   }
   if (event) { const j = joinButton(task); if (j) nodes.push(row('🎥', j)); }
 
@@ -2847,7 +2861,7 @@ function rollRecurringEvents() {
 
 function fireReminder(task, late) {
   const body = (late ? 'Atrasado · ' : '') + (isEvent(task)
-    ? `📅 ${friendlyDate(task.date)} · ${timeRange(task)}${task.location ? ' · 📍 ' + task.location : ''}`
+    ? `🕒 ${friendlyDate(task.date)} · ${timeRange(task)}${task.location ? ' · 📍 ' + task.location : ''}`
     : (task.date ? friendlyDate(task.date) + (task.time ? ' a las ' + task.time : '') : ''));
   showToast(task, body);
   playBeep();

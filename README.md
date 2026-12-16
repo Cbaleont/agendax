@@ -225,3 +225,12 @@ hace falta un servidor de notificaciones push (paso de sincronización).
 
 - `.dialog-actions` queda fija abajo de cada ventana (sticky) y nunca se sale hacia el costado.
 - En el celular: Guardar/Entrar a todo el ancho en su propia fila; Eliminar es solo un icono 🗑️ rojo.
+
+## Colores del logo y calendarito
+
+- Colores de la marca (en `styles.css`): verde del check `--logo-green`, rojo del calendario `--logo-red`,
+  gris `--logo-gray`. Los botones usan un verde un poco más oscuro (`--primary: #15803d`) para que el texto
+  blanco se lea bien. La barra del celular (`theme-color`) es el rojo del logo.
+- `calIcon(fecha)` dibuja un calendarito con el mes y el día reales (el emoji 📅 siempre decía "July 17").
+  `miniCal()` es la versión pequeña sin número.
+- Lugares virtuales (Zoom, Meet, "virtual"…) muestran 💻 y no tienen "Cómo llegar".
