@@ -33,6 +33,7 @@
         <button data-view="all"><span class="ico"><img class="ui-icon" src="icons/ui/tarea.svg" alt=""></span><span class="label">Todas las tareas</span><span class="count" id="count-all"></span></button>
         <button data-view="mine" id="nav-mine" hidden><span class="ico">👤</span><span class="label">Asignadas a mí</span><span class="count" id="count-mine"></span></button>
         <button data-view="admin" id="nav-admin" hidden><span class="ico">📊</span><span class="label">Panel de cuentas</span></button>
+        <button data-view="tracking"><span class="ico">📊</span><span class="label">Seguimiento</span></button>
         <button data-view="done"><span class="ico">✅</span><span class="label">Completadas</span></button>
       </nav>
 
@@ -163,6 +164,18 @@
       <div class="dialog-actions">
         <span class="spacer"></span>
         <button class="btn primary" value="ok">Entendido</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- VENTANA: las tareas detrás de un número del Seguimiento -->
+  <dialog id="track-dialog">
+    <form method="dialog">
+      <h2 id="track-title"></h2>
+      <div id="track-list" class="track-list"></div>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button class="btn primary" value="ok">Cerrar</button>
       </div>
     </form>
   </dialog>

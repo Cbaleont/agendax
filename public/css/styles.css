@@ -964,3 +964,37 @@ dialog form { --pad-b: 22px; overflow-x: hidden; }
 .join-btn { background: #2563eb; }
 .detail-title { display: flex; align-items: flex-start; gap: 10px; }
 .detail-title .cal-ico { margin: 2px 0 0; vertical-align: 0; }
+
+/* ===== Seguimiento ===== */
+.track-h { margin: 18px 0 8px; font-size: 15px; }
+.track-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
+.track-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.track-table th, .track-table td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: middle; }
+.track-table thead th { font-size: 12px; color: var(--muted); font-weight: 600; white-space: nowrap; background: var(--bucket-bg); }
+.track-table tbody th { font-weight: 600; }
+.track-table tbody tr:last-child > * { border-bottom: 0; }
+.track-total > * { background: var(--primary-soft); font-weight: 700; }
+.track-light { display: inline-block; width: 1.4em; }
+.track-progress { border: 0; background: none; padding: 0; text-align: left; cursor: pointer; color: inherit; font: inherit; min-width: 90px; }
+.track-progress small { color: var(--muted); }
+.track-bar { display: block; height: 6px; margin-top: 5px; border-radius: 3px; background: var(--bucket-bg); overflow: hidden; }
+.track-bar > span { display: block; height: 100%; background: var(--primary); border-radius: 3px; }
+.track-num { border: 1px solid var(--border); background: var(--surface); border-radius: 999px; min-width: 32px; padding: 3px 10px; cursor: pointer; font: inherit; font-weight: 700; color: var(--text); }
+.track-num.bad { color: var(--danger); border-color: #fecaca; }
+.track-num.plain { border: 0; background: none; padding: 0; min-width: 0; color: inherit; }
+.track-zero { color: var(--muted); padding-left: 12px; }
+.track-pct.good { color: var(--primary); font-weight: 700; }
+.track-pct.warn { color: #b45309; font-weight: 700; }
+.track-pct.bad { color: var(--danger); font-weight: 700; }
+.track-help { margin-top: 16px; font-size: 13px; color: var(--muted); }
+.track-help summary { cursor: pointer; }
+.track-help ul { margin: 8px 0 0; padding-left: 18px; line-height: 1.55; }
+.track-list .task-list { margin: 0; }
+#track-dialog { width: min(560px, calc(100vw - 24px)); }
+@media (max-width: 760px) {
+  .track-table { font-size: 13px; }
+  .track-table th, .track-table td { padding: 8px 6px; }
+  .track-table thead th { font-size: 11px; white-space: normal; }
+  .track-progress { min-width: 64px; }
+  .track-num { min-width: 28px; padding: 2px 8px; }
+}

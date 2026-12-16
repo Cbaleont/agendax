@@ -46,7 +46,7 @@ let calMonth;
 let selectedDay;
 let editingTaskId = null;
 let editingProjectId = null;
-let projectLayout = ['list', 'people'].includes(localStorage.getItem(LAYOUT_KEY) ?? localStorage.getItem(OLD_LAYOUT_KEY))
+let projectLayout = ['list', 'people', 'stats'].includes(localStorage.getItem(LAYOUT_KEY) ?? localStorage.getItem(OLD_LAYOUT_KEY))
   ? (localStorage.getItem(LAYOUT_KEY) ?? localStorage.getItem(OLD_LAYOUT_KEY)) : 'board';
 let addingTaskInBucket = null;  // depósito donde está abierto el cuadro "Agregar tarea"
 let renamingBucket = null;      // depósito al que le estás cambiando el nombre
@@ -832,6 +832,7 @@ function renderHeader() {
     case 'all': title = 'Todas las tareas'; subtitle = `${pending().length} pendientes`; break;
     case 'admin': title = 'Panel de cuentas'; subtitle = 'Cómo crece AgendaX (solo lo ves tú)'; break;
     case 'mine': title = 'Asignadas a mí'; subtitle = `${assignedToMe().length} pendientes`; break;
+    case 'tracking': title = 'Seguimiento'; subtitle = 'Cumplimiento de las tareas asignadas · ' + TRACK_PERIODS.find(([v]) => v === trackPeriod)[1].toLowerCase(); break;
     case 'done': title = 'Completadas'; subtitle = `${data.tasks.filter((x) => x.done).length} tareas terminadas`; break;
     default: if (currentView.startsWith('group:')) {
       const g = groupById(currentView.slice(6));
@@ -1195,6 +1196,142 @@ function renderPeopleBoard(p) {
   return board;
 }
 
+/* =====================================================================
+   SEGUIMIENTO: cumplimiento de las tareas asignadas, por persona
+   ===================================================================== */
+const TRACK_KEY = 'agendax-seguimiento-periodo';
+const TRACK_PERIODS = [['week', 'Esta semana'], ['month', 'Este mes'], ['3m', 'Últimos 3 meses'], ['all', 'Todo']];
+let trackPeriod = TRACK_PERIODS.some(([v]) => v === localStorage.getItem(TRACK_KEY)) ? localStorage.getItem(TRACK_KEY) : 'month';
+const dayOf = (ms) => (ms ? toDateStr(new Date(ms)) : '');
+
+// Rango del período elegido [desde, hasta]
+function trackRange() {
+  const t = todayStr(), d = parseDate(t);
+  if (trackPeriod === 'week') { const from = weekStartOf(t); return [from, addDays(from, 6)]; }
+  if (trackPeriod === 'month') return [toDateStr(new Date(d.getFullYear(), d.getMonth(), 1)), toDateStr(new Date(d.getFullYear(), d.getMonth() + 1, 0))];
+  if (trackPeriod === '3m') return [addDays(t, -90), addDays(t, 7)];
+  return ['0000-00-00', '9999-99-99'];
+}
+// Día con el que una tarea entra al período: su fecha; si no tiene, cuando se terminó o se creó
+const trackDay = (t) => t.date || dayOf(t.completedAt) || dayOf(t.createdAt);
+
+// Las 4 medidas para un grupo de tareas
+function trackStats(tasks) {
+  const today = todayStr(), soon = addDays(today, 7);
+  const [from, to] = trackRange();
+  const inPeriod = tasks.filter((t) => { const d = trackDay(t); return d >= from && d <= to; });
+  const done = inPeriod.filter((t) => t.done);
+  const doneDated = done.filter((t) => t.date && t.completedAt);
+  const onTime = doneDated.filter((t) => dayOf(t.completedAt) <= t.date);
+  const overdue = tasks.filter((t) => !t.done && t.date && t.date < today);
+  const dueSoon = tasks.filter((t) => !t.done && t.date && t.date >= today && t.date <= soon);
+  const pct = (a, b) => (b ? Math.round((a / b) * 100) : null);
+  const st = {
+    total: inPeriod, done, onTime, doneDated, overdue, dueSoon,
+    progress: pct(done.length, inPeriod.length), onTimePct: pct(onTime.length, doneDated.length),
+  };
+  // Semáforo
+  if (st.onTimePct === null && !overdue.length) st.light = inPeriod.length ? 'green' : 'none';
+  else if ((st.onTimePct !== null && st.onTimePct < 60) || overdue.length >= 3) st.light = 'red';
+  else if ((st.onTimePct !== null && st.onTimePct < 80) || overdue.length >= 1) st.light = 'yellow';
+  else st.light = 'green';
+  return st;
+}
+const LIGHTS = { green: ['🟢', 'Bien'], yellow: ['🟡', 'Atención'], red: ['🔴', 'Necesita ayuda'], none: ['⚪', 'Sin datos'] };
+
+// Tareas (no eventos) de unos proyectos
+const trackTasks = (projectIds) => { const ids = new Set(projectIds); return data.tasks.filter((t) => !isEvent(t) && ids.has(t.projectId)); };
+
+// Filas por persona: tú, cada persona con tareas y "Sin asignar"
+function peopleRows(tasks) {
+  const names = [];
+  const add = (n) => { if (n && !names.some((k) => sameName(k, n))) names.push(n); };
+  tasks.forEach((t) => (t.assignees || []).forEach(add));
+  names.sort((a, b) => (sameName(a, myName()) ? -1 : sameName(b, myName()) ? 1 : displayName(a).localeCompare(displayName(b))));
+  const rows = names.map((n) => ({
+    label: sameName(n, myName()) ? displayName(n) + ' (tú)' : displayName(n),
+    stats: trackStats(tasks.filter((t) => hasName(t.assignees, n))),
+  }));
+  const none = tasks.filter((t) => !(t.assignees?.length));
+  if (none.length) rows.push({ label: 'Sin asignar', unassigned: true, stats: trackStats(none) });
+  return rows;
+}
+
+// Ventana con las tareas detrás de un número
+function openTrackList(title, tasks) {
+  const dlg = $('#track-dialog');
+  $('#track-title').textContent = title;
+  $('#track-list').replaceChildren(...(tasks.length
+    ? [h('ul', { class: 'task-list' }, sortTasks(tasks).map(taskItem))]
+    : [h('p', { class: 'muted' }, 'No hay tareas aquí.')]));
+  if (!dlg.open) dlg.showModal();
+}
+
+function trackTable(rows, { firstCol = 'Persona', total = null } = {}) {
+  const num = (list, label, who, cls = '') => list.length
+    ? h('button', { type: 'button', class: 'track-num ' + cls, title: 'Ver cuáles',
+      onclick: () => openTrackList(`${label} · ${who}`, list) }, String(list.length))
+    : h('span', { class: 'track-zero' }, '0');
+  const line = (r, isTotal = false) => {
+    const s = r.stats, [icon, word] = r.unassigned ? ['⚪', 'Sin asignar'] : LIGHTS[s.light];
+    return h('tr', { class: isTotal ? 'track-total' : '' },
+      h('th', { scope: 'row' },
+        h('span', { class: 'track-light', title: word, 'aria-label': word }, isTotal ? '' : icon),
+        r.link ? h('button', { type: 'button', class: 'link-btn', onclick: r.link }, r.label + ' ›') : r.label),
+      h('td', null,
+        h('button', { type: 'button', class: 'track-progress', title: 'Ver las tareas del período',
+          onclick: () => openTrackList(`Tareas del período · ${r.label}`, s.total) },
+          h('span', null, `${s.done.length}/${s.total.length}`, s.progress === null ? '' : h('small', null, ` · ${s.progress} %`)),
+          h('span', { class: 'track-bar' }, h('span', { style: `width:${s.progress || 0}%` })))),
+      h('td', { class: 'track-pct ' + (s.onTimePct === null ? '' : s.onTimePct >= 80 ? 'good' : s.onTimePct >= 60 ? 'warn' : 'bad') },
+        s.onTimePct === null ? '—' : h('button', { type: 'button', class: 'track-num plain', title: 'Ver las hechas a tiempo',
+          onclick: () => openTrackList(`Hechas a tiempo · ${r.label}`, s.onTime) }, s.onTimePct + ' %')),
+      h('td', null, num(s.overdue, 'Atrasadas', r.label, 'bad')),
+      h('td', null, num(s.dueSoon, 'Vencen en 7 días', r.label)));
+  };
+  return h('div', { class: 'track-wrap' }, h('table', { class: 'track-table' },
+    h('thead', null, h('tr', null,
+      h('th', { scope: 'col' }, firstCol), h('th', { scope: 'col' }, 'Avance'),
+      h('th', { scope: 'col', title: 'Hechas en o antes de su fecha' }, 'A tiempo'),
+      h('th', { scope: 'col' }, 'Atrasadas'), h('th', { scope: 'col', title: 'Vencen en los próximos 7 días' }, 'Por vencer'))),
+    h('tbody', null, rows.map((r) => line(r)), total ? line(total, true) : null)));
+}
+
+function trackToolbar() {
+  const sel = h('select', { class: 'person-select', 'aria-label': 'Período',
+    onchange: (e) => { trackPeriod = e.target.value; localStorage.setItem(TRACK_KEY, trackPeriod); render(); } },
+  TRACK_PERIODS.map(([v, label]) => h('option', { value: v }, '📆 ' + label)));
+  sel.value = trackPeriod;
+  return sel;
+}
+
+const TRACK_HELP = h('details', { class: 'track-help' },
+  h('summary', null, '¿Cómo se mide?'),
+  h('ul', null,
+    h('li', null, h('strong', null, 'Avance: '), 'tareas hechas de las que tiene en el período.'),
+    h('li', null, h('strong', null, 'A tiempo: '), 'de las hechas que tenían fecha, cuántas se terminaron en o antes de esa fecha.'),
+    h('li', null, h('strong', null, 'Atrasadas: '), 'pendientes con la fecha ya pasada (hoy, sin importar el período).'),
+    h('li', null, h('strong', null, 'Por vencer: '), 'pendientes que vencen en los próximos 7 días.'),
+    h('li', null, '🟢 80 % o más a tiempo y nada atrasado · 🟡 60–79 % o 1–2 atrasadas · 🔴 menos de 60 % o 3 o más atrasadas.'),
+    h('li', null, 'Sin fecha: cuenta en el avance, no en "a tiempo". Con varias personas: cuenta para cada una. Solo cuenta lo que se marca como hecho.')));
+
+function renderTracking(projectIds, { byProject = null } = {}) {
+  const tasks = trackTasks(projectIds);
+  const nodes = [];
+  if (!tasks.length) return [emptyState('📊', 'Aún no hay tareas para medir aquí.')];
+  nodes.push(h('h3', { class: 'track-h' }, '👥 Por persona'));
+  nodes.push(trackTable(peopleRows(tasks), { total: { label: 'Total', stats: trackStats(tasks) } }));
+  if (byProject?.length) {
+    nodes.push(h('h3', { class: 'track-h' }, '📁 Por proyecto'));
+    nodes.push(trackTable(byProject.map((p) => ({
+      label: p.name, link: () => { projectLayout = 'stats'; localStorage.setItem(LAYOUT_KEY, 'stats'); setView('project:' + p.id); },
+      stats: trackStats(trackTasks([p.id])),
+    })), { firstCol: 'Proyecto' }));
+  }
+  nodes.push(TRACK_HELP);
+  return nodes;
+}
+
 function renderContent() {
   const nodes = [];
   const t = todayStr();
@@ -1255,10 +1392,15 @@ function renderContent() {
   } else if (currentView === 'agenda') {
     nodes.push(...renderAgenda());
 
+  } else if (currentView === 'tracking') {
+    nodes.push(h('div', { class: 'content-actions' }, trackToolbar()));
+    const projects = projectsInMenuOrder();
+    nodes.push(...renderTracking(projects.map((p) => p.id), { byProject: projects }));
+
   } else if (currentView.startsWith('group:')) {
     const g = groupById(currentView.slice(6));
     if (!g) { setView('today'); return; }
-    const layout = projectLayout === 'list' ? 'list' : 'board';   // "Por persona" es solo para un proyecto
+    const layout = ['list', 'stats'].includes(projectLayout) ? projectLayout : 'board';   // "Por persona" es solo para un proyecto
     const layoutBtn = (value, label) => h('button', {
       class: layout === value ? 'active' : '',
       'aria-pressed': String(layout === value),
@@ -1266,17 +1408,19 @@ function renderContent() {
     }, label);
     nodes.push(h('div', { class: 'content-actions' },
       h('div', { class: 'view-switch', role: 'group', 'aria-label': 'Forma de ver el grupo' },
-        layoutBtn('board', '🗂️ Tablero'), layoutBtn('list', '☰ Lista')),
-      personSelect('projects', knownPeople(data.tasks.filter((x) => projectsOfGroup(g.id).some((p) => p.id === x.projectId)),
+        layoutBtn('board', '🗂️ Tablero'), layoutBtn('list', '☰ Lista'), layoutBtn('stats', '📊 Seguimiento')),
+      layout === 'stats' ? trackToolbar() : personSelect('projects', knownPeople(data.tasks.filter((x) => projectsOfGroup(g.id).some((p) => p.id === x.projectId)),
         projectsOfGroup(g.id).map((p) => p.id))),
       layout === 'board' ? null
         : h('button', { class: 'btn small', onclick: () => openProjectDialog(null, g.id) }, '＋ Nuevo proyecto'),
       h('button', { class: 'btn small', onclick: () => openGroupDialog(g.id) }, '✏️ Editar grupo'),
       h('button', { class: 'btn small', onclick: () => openShareDialog('group', g.id) }, '👥 Compartir')));
     const projects = projectsOfGroup(g.id);
-    const fb = filterBanner('projects');
+    const fb = layout === 'stats' ? null : filterBanner('projects');
     if (fb) nodes.push(fb);
-    if (layout === 'board') {
+    if (layout === 'stats') {
+      nodes.push(...renderTracking(projects.map((p) => p.id), { byProject: projects }));
+    } else if (layout === 'board') {
       nodes.push(renderGroupBoard(g, projects));
     } else for (const p of projects) {
       const tasks = sortTasks(pending().filter((x) => x.projectId === p.id)).filter(byPerson('projects'));
@@ -1286,7 +1430,7 @@ function renderContent() {
         : h('div', { class: 'group' }, h('div', { class: 'group-header' }, folderIcon(p.color), title,
             h('span', { class: 'muted' }, 'sin tareas pendientes'))));
     }
-    if (!projects.length && layout !== 'board') {
+    if (!projects.length && layout === 'list') {
       nodes.push(emptyState('👥', 'Este grupo aún no tiene proyectos. Crea uno en la vista Tablero, o abre un proyecto, toca "Editar proyecto" y elige este grupo.'));
     }
 
@@ -1302,16 +1446,18 @@ function renderContent() {
     const projTasks = data.tasks.filter((x) => x.projectId === id);
     nodes.push(h('div', { class: 'content-actions' },
       h('div', { class: 'view-switch', role: 'group', 'aria-label': 'Forma de ver el proyecto' },
-        layoutBtn('board', '🗂️ Tablero'), layoutBtn('list', '☰ Lista'), layoutBtn('people', '👥 Por persona')),
-      projectLayout === 'people' ? null : personSelect('projects', knownPeople(projTasks, [id])),
+        layoutBtn('board', '🗂️ Tablero'), layoutBtn('list', '☰ Lista'), layoutBtn('people', '👥 Por persona'), layoutBtn('stats', '📊 Seguimiento')),
+      projectLayout === 'stats' ? trackToolbar() : projectLayout === 'people' ? null : personSelect('projects', knownPeople(projTasks, [id])),
       h('button', { class: 'btn small', onclick: () => openProjectDialog(id) }, '✏️ Editar proyecto'),
       h('button', { class: 'btn small', onclick: () => openShareDialog('project', id) }, '👥 Compartir')));
     const people = peopleBar(p);
     if (people) nodes.push(people);
 
-    if (projectLayout !== 'people') { const fb = filterBanner('projects'); if (fb) nodes.push(fb); }
+    if (projectLayout !== 'people' && projectLayout !== 'stats') { const fb = filterBanner('projects'); if (fb) nodes.push(fb); }
 
-    if (projectLayout === 'people') {
+    if (projectLayout === 'stats') {
+      nodes.push(...renderTracking([id]));
+    } else if (projectLayout === 'people') {
       nodes.push(renderPeopleBoard(p));
     } else if (projectLayout === 'board') {
       nodes.push(renderBoard(p));

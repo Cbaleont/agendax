@@ -240,3 +240,12 @@ hace falta un servidor de notificaciones push (paso de sincronización).
 - La ventana de invitación muestra "¿Ya tienes cuenta? Entrar"; al entrar, la invitación se acepta sola.
 - Si al crear cuenta el celular ya existe (409), pasa solo a "Entrar" con el número escrito.
 - Si se aceptó en el navegador (no en la app instalada), `#back-to-app-dialog` dice que vuelva a su app.
+
+## Seguimiento (cumplimiento por persona)
+
+- Vista **📊 Seguimiento** en el menú (todos los proyectos), y como modo en cada grupo y proyecto.
+- Por persona: **Avance** (hechas/asignadas del período), **A tiempo** (hechas en o antes de su fecha,
+  según `completedAt`), **Atrasadas** (pendientes vencidas, ahora) y **Por vencer** (próximos 7 días).
+- Semáforo: 🟢 ≥80 % y nada atrasado · 🟡 60–79 % o 1–2 atrasadas · 🔴 <60 % o ≥3 atrasadas.
+- Período: esta semana, este mes, últimos 3 meses o todo. Tocar un número muestra esas tareas.
+- Solo se cuenta lo que cada usuario ya puede ver (los datos salen de sus propias tareas sincronizadas).
