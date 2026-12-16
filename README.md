@@ -234,3 +234,9 @@ hace falta un servidor de notificaciones push (paso de sincronización).
 - `calIcon(fecha)` dibuja un calendarito con el mes y el día reales (el emoji 📅 siempre decía "July 17").
   `miniCal()` es la versión pequeña sin número.
 - Lugares virtuales (Zoom, Meet, "virtual"…) muestran 💻 y no tienen "Cómo llegar".
+
+## Invitación para quien ya tiene cuenta
+
+- La ventana de invitación muestra "¿Ya tienes cuenta? Entrar"; al entrar, la invitación se acepta sola.
+- Si al crear cuenta el celular ya existe (409), pasa solo a "Entrar" con el número escrito.
+- Si se aceptó en el navegador (no en la app instalada), `#back-to-app-dialog` dice que vuelva a su app.

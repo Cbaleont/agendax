@@ -307,13 +307,19 @@ async function openLoginDialog(createAccount = false) {
   form.elements.displayName.required = creating;
   $('#login-user-label').textContent = creating ? 'Tu celular' : 'Celular';
   // Sin invitación no se pueden crear cuentas: se ofrece pegar el enlace que llegó por WhatsApp
-  $('#login-switch').hidden = !!invited;   // con invitación solo se crea el usuario, sin más opciones
+  // Con invitación también se puede entrar: quien ya tiene cuenta la acepta al entrar
+  $('#login-switch').hidden = false;
   $('#login-switch').textContent = !canCreate ? '¿Te invitaron? Pega aquí tu enlace'
     : creating ? '¿Ya tienes cuenta? Entrar' : '¿No tienes cuenta? Crear una';
   form.elements.password.autocomplete = creating ? 'new-password' : 'current-password';
   $('#login-hint').textContent = creating
     ? 'Entrarás con tu celular. Los demás verán tu nombre cuando compartan contigo. Contraseña: mínimo 8 caracteres.'
     : 'Entra con tu celular y tu contraseña. Tus tareas se sincronizan entre el PC y el celular.';
+  if (!creating && pendingInvite?.info) {
+    $('#login-title').textContent = '👥 Entra para aceptar';
+    $('#login-hint').textContent = `${pendingInvite.info.de} te invitó ${inviteTarget(pendingInvite.info)}. ` +
+      'Entra con tu celular y tu contraseña de siempre, y la invitación se acepta sola.';
+  }
   if (invited) {
     $('#login-title').textContent = '👥 Crea tu cuenta';
     $('#login-hint').textContent = `${pendingInvite.info.de} te invitó ${inviteTarget(pendingInvite.info)}. ` +
@@ -364,10 +370,23 @@ $('#login-form').addEventListener('submit', async (e) => {
       showInfo(joined
         ? `✅ Listo, ${res.user.name}: ya tienes ${joined.tareas ? inviteTarget(joined).replace(/^a /, '') : `${joined.tipo} «${joined.nombre}»`}${delGrupo(joined)}${joined.depositos?.length ? ` (solo ${quoteList(joined.depositos)})` : ''} que te compartió ${joined.de}.`
         : `✅ Entraste como ${res.user.name}. Tus tareas se sincronizan solas.`);
+      const inBrowser = typeof isInstalled === 'function' && !isInstalled();
       if (res.user.needsProfile) openProfileDialog();
+      else if (joined && !creating && inBrowser) showBackToApp(joined);
       else if (typeof offerInstallOnce === 'function') offerInstallOnce();
     }
   } catch (err) {
+    if (creating && err.status === 409) {
+      // Ese celular ya tiene cuenta: se pasa a "Entrar" con el número ya escrito
+      const phone = form.elements.username.value;
+      await openLoginDialog(false);
+      form.elements.username.value = phone;
+      form.elements.password.focus();
+      $('#login-error').textContent = '';
+      $('#login-hint').textContent = 'Ese celular ya tiene cuenta en AgendaX. Escribe tu contraseña de siempre'
+        + (pendingInvite ? ' y la invitación se acepta sola.' : '.');
+      return;
+    }
     $('#login-error').textContent = err instanceof TypeError
       ? 'No hay conexión con el servidor. Revisa tu internet.'
       : err.message;
@@ -773,6 +792,14 @@ $('#share-copy').addEventListener('click', async () => {
 });
 
 /* ---------- Abriste un enlace de invitación ---------- */
+
+// Aceptaste en el navegador: si tienes la app instalada, vuelve a ella (ahí ya aparece lo compartido)
+function showBackToApp(joined) {
+  const dlg = $('#back-to-app-dialog');
+  const what = joined.tareas ? inviteTarget(joined).replace(/^a /, '') : `${joined.tipo} «${joined.nombre}»`;
+  $('#back-to-app-text').textContent = `Ya tienes ${what}${delGrupo(joined)} que te compartió ${joined.de}.`;
+  dlg.showModal();
+}
 
 const INVITE_KEY = 'agendax-invitacion';
 let pendingInvite = null;        // { token, info }

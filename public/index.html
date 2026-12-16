@@ -152,6 +152,21 @@
     </form>
   </dialog>
 
+  <!-- VENTANA: aceptaste una invitación en el navegador; vuelve a la app instalada -->
+  <dialog id="back-to-app-dialog">
+    <form method="dialog">
+      <h2>✅ Invitación aceptada</h2>
+      <p id="back-to-app-text"></p>
+      <p class="muted"><strong>¿Tienes AgendaX instalada?</strong> Ya puedes cerrar el navegador y abrir tu app:
+        lo compartido aparecerá ahí solo, en unos segundos.</p>
+      <p class="muted">¿No la tienes instalada? Puedes seguir aquí, o instalarla desde el menú ☰ → 📲 Instalar la app.</p>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button class="btn primary" value="ok">Entendido</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- VENTANA: ficha para ver un evento o una tarea sin editar -->
   <dialog id="detail-dialog" class="detail-dialog" aria-label="Detalle">
     <div class="detail-sheet"></div>
