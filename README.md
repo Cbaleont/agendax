@@ -220,3 +220,8 @@ hace falta un servidor de notificaciones push (paso de sincronización).
 - En celular, los campos usan letra de 16 px (si es menor, Safari hace zoom y la pantalla queda corrida).
 - Espacio libre para la barrita de abajo y la muesca (`env(safe-area-inset-*)`).
 - `--vh-visible` (con `visualViewport`) achica las ventanas cuando se abre el teclado.
+
+## Botones de las ventanas
+
+- `.dialog-actions` queda fija abajo de cada ventana (sticky) y nunca se sale hacia el costado.
+- En el celular: Guardar/Entrar a todo el ancho en su propia fila; Eliminar es solo un icono 🗑️ rojo.

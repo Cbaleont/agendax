@@ -900,3 +900,36 @@ dialog form { max-height: calc(var(--vh-visible) - 32px); }
   /* 3. Ventanas: caben en lo que deja el teclado */
   .detail-dialog, .detail-sheet { max-height: min(85vh, calc(var(--vh-visible) - 12px)); }
 }
+
+/* ===== Botones de las ventanas: barra fija abajo ===== */
+dialog form { --pad-b: 22px; overflow-x: hidden; }
+.dialog-actions {
+  position: sticky; bottom: calc(-1 * var(--pad-b)); z-index: 3;
+  flex-wrap: wrap;
+  margin: 6px -22px calc(-1 * var(--pad-b));
+  padding: 12px 22px var(--pad-b);
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+.dialog-actions > * { min-width: 0; }
+.del-btn .del-ico { display: none; }
+@media (max-width: 760px) {
+  dialog form { --pad-b: calc(16px + env(safe-area-inset-bottom)); padding-bottom: var(--pad-b); }
+  .dialog-actions { gap: 8px; padding-top: 10px; }
+  /* Guardar (o Entrar) grande, a todo el ancho, en su propia fila */
+  .dialog-actions .btn.primary { order: 10; flex: 1 0 100%; padding: 12px; font-size: 16px; }
+  .dialog-actions .btn:not(.primary):not(.del-btn) { padding: 9px 14px; }
+  /* Eliminar: solo el icono rojo, lejos de Guardar */
+  .del-btn { padding: 8px 12px; }
+  .del-btn .del-ico { display: inline; }
+  .del-btn .del-txt { display: none; }
+}
+@media (max-width: 760px) {
+  .dialog-actions { gap: 6px; }
+  .dialog-actions .spacer { flex: 1 1 0; min-width: 0; }
+  .dialog-actions .btn:not(.primary):not(.del-btn) { padding: 8px 12px; font-size: 15px; }
+  .dialog-actions .btn.del-btn { padding: 7px 11px; border: 1px solid #fecaca; background: #fef2f2; }
+  @media (prefers-color-scheme: dark) { .dialog-actions .btn.del-btn { border-color: #7f1d1d; background: rgba(220, 38, 38, .15); } }
+}
+/* En la PC, la ventana de tarea/evento un poco más ancha: así sus 4 botones caben en una fila */
+@media (min-width: 761px) { #task-dialog { width: min(540px, calc(100vw - 24px)); } }

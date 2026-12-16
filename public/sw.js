@@ -2,7 +2,7 @@
 // Estrategia "primero la red": si hay conexión usa la versión más nueva,
 // y si no la hay, usa la copia guardada.
 
-const CACHE = 'agendax-v28';
+const CACHE = 'agendax-v29';
 const ASSETS = [
   './', 'index.html', 'css/styles.css', 'js/app.js', 'js/sync.js', 'js/install.js', 'manifest.json',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
