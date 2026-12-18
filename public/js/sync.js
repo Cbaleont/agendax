@@ -304,6 +304,7 @@ async function openLoginDialog(createAccount = false) {
   $('#login-submit').textContent = creating ? 'Crear cuenta' : 'Entrar';
   $('#login-codigo-row').hidden = !(creating && registroMode === 'con-codigo' && !pendingInvite);
   $('#login-name-row').hidden = !creating;
+  $('#login-legal').hidden = !creating;
   form.elements.displayName.required = creating;
   $('#login-user-label').textContent = creating ? 'Tu celular' : 'Celular';
   // Sin invitación no se pueden crear cuentas: se ofrece pegar el enlace que llegó por WhatsApp
@@ -393,6 +394,56 @@ $('#login-form').addEventListener('submit', async (e) => {
   } finally {
     btn.disabled = false;
     renderSyncButton();
+  }
+});
+
+/* ---------- Acerca de AgendaX: empresa, contacto, legal y tus datos ---------- */
+async function openAboutDialog() {
+  closeSidebar();
+  $('#about-delete').hidden = !syncState;
+  $('#about-version').textContent = 'Versión —';
+  $('#about-dialog').showModal();
+  try {
+    let name = (await caches.keys()).find((k) => /^agendax-v\d+$/.test(k));
+    // Sin copia guardada todavía: se lee del service worker en el servidor
+    if (!name) name = (await (await fetch('sw.js', { cache: 'no-store' })).text()).match(/agendax-v\d+/)?.[0];
+    if (name) $('#about-version').textContent = `Versión ${name.slice(9)} · ${new Date().getFullYear()}`;
+  } catch { /* sin internet ni copia: queda sin número */ }
+}
+$('#btn-about').addEventListener('click', openAboutDialog);
+$('#about-download').addEventListener('click', () => $('#btn-export').click());
+$('#about-delete').addEventListener('click', () => {
+  const form = $('#delete-account-form');
+  form.reset();
+  $('#delete-account-error').textContent = '';
+  $('#delete-account-dialog').showModal();
+});
+$('#delete-account-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target.elements;
+  if (f.confirmacion.value.trim().toUpperCase() !== 'ELIMINAR') {
+    $('#delete-account-error').textContent = 'Escribe ELIMINAR para confirmar.';
+    return;
+  }
+  const btn = e.target.querySelector('[type=submit]');
+  btn.disabled = true;
+  try {
+    await api('cuenta/eliminar', { confirmacion: 'ELIMINAR', password: f.password.value });
+    // Se borra todo también de este dispositivo
+    syncState = null;
+    saveSyncState();
+    data = sanitizeData({ groups: [], projects: [], tasks: [] });
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    $('#delete-account-dialog').close();
+    $('#about-dialog').close();
+    setView('today');
+    setSyncStatus('off');
+    renderSyncButton();
+    alert('Tu cuenta y tus datos fueron eliminados. Gracias por haber usado AgendaX.');
+  } catch (err) {
+    $('#delete-account-error').textContent = err instanceof TypeError ? 'Necesitas internet para eliminar tu cuenta.' : err.message;
+  } finally {
+    btn.disabled = false;
   }
 });
 

@@ -50,6 +50,7 @@
         <button class="link-btn install-btn" id="btn-install" hidden>📲 Instalar la app</button>
         <button class="link-btn sync-btn" id="btn-cuenta" hidden></button>
         <button class="link-btn" id="btn-notifications" hidden></button>
+        <button class="link-btn" id="btn-about">ℹ️ Acerca de AgendaX</button>
         <button class="link-btn" id="btn-export">⬇️ Exportar copia de seguridad</button>
         <label class="link-btn">⬆️ Importar copia de seguridad
           <input type="file" id="input-import" accept="application/json,.json" hidden>
@@ -103,6 +104,9 @@
       <label id="login-codigo-row" hidden>Código de invitación
         <input name="codigo" maxlength="100" autocomplete="off">
       </label>
+      <p class="legal-note" id="login-legal" hidden>Al crear tu cuenta aceptas los
+        <a href="legal/terminos.html" target="_blank" rel="noopener">Términos y condiciones</a> y la
+        <a href="legal/privacidad.html" target="_blank" rel="noopener">Política de privacidad</a> de CODEX.</p>
       <p class="form-error" id="login-error" role="alert"></p>
       <div class="dialog-actions">
         <button type="button" class="link-btn" id="login-switch"></button>
@@ -176,6 +180,89 @@
       <div class="dialog-actions">
         <span class="spacer"></span>
         <button class="btn primary" value="ok">Cerrar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- VENTANA: Acerca de AgendaX (empresa, contacto, legal y tus datos) -->
+  <dialog id="about-dialog" class="about-dialog">
+    <form method="dialog">
+      <div class="about-head">
+        <img src="icons/icon.svg?v=3" alt="" width="56" height="56">
+        <div>
+          <h2>AgendaX</h2>
+          <p class="muted" id="about-version">Versión —</p>
+        </div>
+      </div>
+      <p>Proyectos, tareas, eventos y recordatorios para ti y tu equipo, en el celular y en la computadora.</p>
+
+      <section class="about-box">
+        <h3>Un producto de CODEX</h3>
+        <dl class="about-dl">
+          <dt>Empresa</dt><dd>CODEX ECUADOR CODEX-EC S.A.S.</dd>
+          <dt>RUC</dt><dd>0993297143001</dd>
+          <dt>Dirección</dt><dd>Torres del Mall del Sol, Torre B, piso 4 · Guayaquil, Ecuador</dd>
+          <dt>Web</dt><dd><a href="https://codex-ec.com" target="_blank" rel="noopener noreferrer">codex-ec.com</a></dd>
+        </dl>
+      </section>
+
+      <section class="about-box">
+        <h3>Soporte · Atención virtual 24/7</h3>
+        <div class="about-actions">
+          <a class="btn whatsapp" id="about-whatsapp" target="_blank" rel="noopener noreferrer"
+             href="https://wa.me/593991095595">💬 WhatsApp 099 109 5595</a>
+          <a class="btn" href="mailto:soporte@codex-ec.com?subject=Soporte%20AgendaX">✉️ soporte@codex-ec.com</a>
+        </div>
+      </section>
+
+      <section class="about-box">
+        <h3>Legal</h3>
+        <div class="about-actions">
+          <a class="btn" href="legal/privacidad.html" target="_blank" rel="noopener">🔒 Política de privacidad</a>
+          <a class="btn" href="legal/terminos.html" target="_blank" rel="noopener">📄 Términos y condiciones</a>
+          <a class="btn" href="acerca.html" target="_blank" rel="noopener">🌐 Qué es AgendaX</a>
+        </div>
+      </section>
+
+      <section class="about-box">
+        <h3>Tus datos</h3>
+        <p class="muted small">Tus datos son tuyos: puedes llevártelos o borrarlos cuando quieras.</p>
+        <div class="about-actions">
+          <button type="button" class="btn" id="about-download">📥 Descargar mis datos</button>
+          <button type="button" class="btn danger" id="about-delete" hidden>🗑️ Eliminar mi cuenta</button>
+        </div>
+      </section>
+
+      <div class="dialog-actions">
+        <span class="muted small">© 2026 CODEX-EC S.A.S.</span>
+        <span class="spacer"></span>
+        <button class="btn primary" value="ok">Cerrar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- VENTANA: eliminar mi cuenta (pide escribir ELIMINAR y la contraseña) -->
+  <dialog id="delete-account-dialog">
+    <form id="delete-account-form">
+      <h2>🗑️ Eliminar mi cuenta</h2>
+      <p>Esto <strong>no se puede deshacer</strong>:</p>
+      <ul class="small">
+        <li>Se borran tu cuenta, tu nombre y tu celular.</li>
+        <li>Se borra todo lo que creaste: grupos, proyectos, tareas y eventos. Las personas con quienes los compartiste dejarán de verlos.</li>
+        <li>Lo que otras personas te compartieron sigue siendo de ellas; solo dejas de verlo.</li>
+      </ul>
+      <p class="small">Si quieres guardar una copia, primero toca <strong>📥 Descargar mis datos</strong>.</p>
+      <label>Escribe <strong>ELIMINAR</strong> para confirmar
+        <input name="confirmacion" autocomplete="off" autocapitalize="characters" required>
+      </label>
+      <label>Tu contraseña
+        <input name="password" type="password" autocomplete="current-password" required>
+      </label>
+      <p class="form-error" id="delete-account-error" role="alert"></p>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button type="button" class="btn" data-close>Cancelar</button>
+        <button type="submit" class="btn primary danger-primary">Eliminar para siempre</button>
       </div>
     </form>
   </dialog>

@@ -403,6 +403,52 @@ app.post('/api/login', authLimit, async (req, res) => {
   res.json({ user: userInfo(user.id) });
 });
 
+// ---------- Eliminar mi cuenta (Ley de Protección de Datos: derecho a eliminar) ----------
+// Borra lo personal de la cuenta y todo lo que creó. Las filas de lo que creó quedan
+// solo como "borrado" (sin contenido) para que los demás dispositivos lo quiten también.
+const delAccount = {
+  sharedWith: db.prepare(`SELECT DISTINCT s.user_id FROM shares s
+                          JOIN items i ON i.kind = s.kind AND i.id = s.id WHERE i.owner_id = ?`),
+  wipeItems: db.prepare('UPDATE items SET data = NULL, deleted = 1, rev = ?, updated_at = ? WHERE owner_id = ?'),
+  sharesOnMine: db.prepare(`DELETE FROM shares WHERE EXISTS (SELECT 1 FROM items i
+                            WHERE i.kind = shares.kind AND i.id = shares.id AND i.owner_id = ?)`),
+  sharesToMe: db.prepare('DELETE FROM shares WHERE user_id = ?'),
+  invites: db.prepare('DELETE FROM invites WHERE created_by = ?'),
+  sessions: db.prepare('DELETE FROM sessions WHERE user_id = ?'),
+  anonymize: db.prepare(`UPDATE users SET username = 'eliminado-' || id, pass_hash = ?, phone = NULL,
+                         display_name = 'Cuenta eliminada', invited_by = NULL, access_rev = ? WHERE id = ?`),
+};
+app.post('/api/cuenta/eliminar', authLimit, needUser, async (req, res) => {
+  const { password, confirmacion } = req.body || {};
+  if (confirmacion !== 'ELIMINAR') return res.status(400).json({ error: 'Escribe ELIMINAR para confirmar.' });
+  if (q.adminId.get().id === req.user.id) {
+    return res.status(403).json({ error: 'La cuenta del administrador no se puede eliminar desde la app.' });
+  }
+  const user = q.userByName.get(req.user.username);
+  if (typeof password !== 'string' || !user || !(await bcrypt.compare(password, user.pass_hash))) {
+    return res.status(401).json({ error: 'La contraseña no es correcta.' });
+  }
+  const id = req.user.id, now = Date.now();
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const { v: rev } = q.nextRev.get();
+    // Quienes veían algo de esta cuenta vuelven a pedir todo, y así lo quitan de su app
+    for (const { user_id: other } of delAccount.sharedWith.all(id)) q.setAccessRev.run(rev, other);
+    delAccount.wipeItems.run(rev, now, id);
+    delAccount.sharesOnMine.run(id);
+    delAccount.sharesToMe.run(id);
+    delAccount.invites.run(id);
+    delAccount.sessions.run(id);
+    delAccount.anonymize.run(bcrypt.hashSync(randomBytes(24).toString('hex'), 10), rev, id);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  res.clearCookie(COOKIE, { path: '/' });
+  res.json({ ok: true });
+});
+
 app.post('/api/logout', (req, res) => {
   const token = readCookie(req, COOKIE);
   if (token) q.delSession.run(sha256(token));

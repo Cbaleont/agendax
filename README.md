@@ -249,3 +249,15 @@ hace falta un servidor de notificaciones push (paso de sincronización).
 - Semáforo: 🟢 ≥80 % y nada atrasado · 🟡 60–79 % o 1–2 atrasadas · 🔴 <60 % o ≥3 atrasadas.
 - Período: esta semana, este mes, últimos 3 meses o todo. Tocar un número muestra esas tareas.
 - Solo se cuenta lo que cada usuario ya puede ver (los datos salen de sus propias tareas sincronizadas).
+
+## Empresa, legal y tus datos
+
+- **ℹ️ Acerca de AgendaX** (menú): versión, datos de CODEX ECUADOR CODEX-EC S.A.S. (RUC 0993297143001,
+  Guayaquil), soporte por WhatsApp 099 109 5595 y soporte@codex-ec.com (atención virtual 24/7).
+- Páginas públicas: `/acerca.html` (qué es AgendaX), `/legal/privacidad.html` y `/legal/terminos.html`
+  (Ley Orgánica de Protección de Datos Personales). Conviene que un abogado las revise.
+- Al crear la cuenta se muestra que acepta Términos y Privacidad.
+- **Descargar mis datos** (la copia en JSON) y **Eliminar mi cuenta** (`/api/cuenta/eliminar`: pide escribir
+  ELIMINAR y la contraseña). Borra el contenido de lo que creó (queda solo como "borrado" para que los demás
+  dispositivos lo quiten), sus accesos, invitaciones y sesiones, y anonimiza la cuenta. El administrador no
+  puede eliminarse desde la app.
