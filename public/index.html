@@ -17,6 +17,18 @@
   <link rel="stylesheet" href="css/styles.css">
 </head>
 <body>
+  <!-- Mientras la app arranca: la C de Corex Software girando (solo se ve si tarda) -->
+  <div class="splash" id="splash" role="status" aria-label="Cargando AgendaX">
+    <div class="splash-in">
+      <span class="coin" aria-hidden="true">
+        <img class="coin-face front" src="icons/corex-c.webp" alt="">
+        <img class="coin-edge" src="icons/corex-c.webp" alt="" style="--z:-1"><img class="coin-edge" src="icons/corex-c.webp" alt="" style="--z:-2">
+        <img class="coin-edge" src="icons/corex-c.webp" alt="" style="--z:-3"><img class="coin-edge" src="icons/corex-c.webp" alt="" style="--z:-4">
+        <img class="coin-edge" src="icons/corex-c.webp" alt="" style="--z:-5"><img class="coin-edge" src="icons/corex-c.webp" alt="" style="--z:-6">
+        <img class="coin-face back" src="icons/corex-c.webp" alt="">
+      </span>
+    </div>
+  </div>
   <div class="app">
 
     <!-- MENÚ LATERAL: vistas y proyectos -->
@@ -265,6 +277,20 @@
         <button type="submit" class="btn primary danger-primary">Eliminar para siempre</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- ESPERA: la C girando mientras la app trabaja (entrar, compartir, sincronizar…) -->
+  <dialog id="loader" class="loader" aria-live="polite">
+    <div class="loader-in">
+      <span class="coin" aria-hidden="true">
+        <img class="coin-face front" src="icons/corex-c.webp" alt="">
+        <img class="coin-edge" src="icons/corex-c.webp" alt="" style="--z:-1"><img class="coin-edge" src="icons/corex-c.webp" alt="" style="--z:-2">
+        <img class="coin-edge" src="icons/corex-c.webp" alt="" style="--z:-3"><img class="coin-edge" src="icons/corex-c.webp" alt="" style="--z:-4">
+        <img class="coin-edge" src="icons/corex-c.webp" alt="" style="--z:-5"><img class="coin-edge" src="icons/corex-c.webp" alt="" style="--z:-6">
+        <img class="coin-face back" src="icons/corex-c.webp" alt="">
+      </span>
+      <p class="loader-text" id="loader-text">Un momento…</p>
+    </div>
   </dialog>
 
   <!-- VENTANA: ficha para ver un evento o una tarea sin editar -->

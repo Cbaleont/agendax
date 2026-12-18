@@ -1021,3 +1021,36 @@ dialog form { --pad-b: 22px; overflow-x: hidden; }
   .about-dl dd { margin-bottom: 6px; }
   .about-actions .btn { flex: 1 1 100%; justify-content: center; text-align: center; }
 }
+
+/* ===== Espera: la C de Corex Software girando en 3D ===== */
+.coin {
+  --size: 72px; --step: 1.6px;
+  position: relative; display: block; width: var(--size); height: var(--size); margin: 0 auto;
+  transform-style: preserve-3d; animation: coin-spin 1.4s linear infinite;
+}
+.coin img { position: absolute; inset: 0; width: 100%; height: 100%; user-select: none; -webkit-user-drag: none; }
+.coin-face { backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.coin-face.front { transform: translateZ(0); filter: drop-shadow(0 2px 3px rgba(0,0,0,.18)); }
+/* La cara de atrás también se lee como una C normal (no al revés) */
+.coin-face.back { transform: translateZ(calc(var(--step) * -7)) rotateY(180deg) scaleX(-1); filter: brightness(.95); }
+/* El grosor de la pieza: capas más oscuras una detrás de otra */
+.coin-edge { transform: translateZ(calc(var(--step) * var(--z))); filter: brightness(.55); }
+@keyframes coin-spin { from { transform: rotateY(0deg); } to { transform: rotateY(360deg); } }
+@keyframes coin-pulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(.88); opacity: .75; } }
+@media (prefers-reduced-motion: reduce) {
+  .coin { animation: coin-pulse 1.6s ease-in-out infinite; transform-style: flat; }
+  .coin-edge, .coin-face.back { display: none; }
+}
+
+/* Ventana de espera: sin fondo propio, solo la C y el texto */
+dialog.loader { background: transparent; box-shadow: none; border: 0; padding: 0; width: auto; overflow: visible; }
+dialog.loader::backdrop { background: rgba(246, 247, 251, .72); backdrop-filter: blur(2px); }
+.loader-in { display: flex; flex-direction: column; align-items: center; gap: 14px; perspective: 600px; padding: 10px 24px; }
+.loader-text { margin: 0; font-weight: 600; color: var(--text); text-shadow: 0 1px 0 var(--bg); }
+@media (prefers-color-scheme: dark) { dialog.loader::backdrop { background: rgba(17, 19, 24, .72); } }
+
+/* Al arrancar: solo se ve si la app tarda más de medio segundo en abrir */
+.splash { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; background: var(--bg); }
+.splash-in { perspective: 600px; opacity: 0; animation: splash-show .2s ease .5s forwards; }
+.splash .coin { --size: 88px; }
+@keyframes splash-show { to { opacity: 1; } }

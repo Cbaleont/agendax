@@ -75,7 +75,13 @@ function fromItems(items) {
     || { groups: [], projects: [], tasks: [], labels: defaultLabels() };
 }
 
-async function api(path, body) {
+// Acciones en las que se muestra la C girando si tardan
+const LOADER_TEXTS = {
+  login: 'Entrando…', registro: 'Creando tu cuenta…', 'invitacion/aceptar': 'Aceptando la invitación…',
+  compartir: 'Compartiendo…', 'compartir/varias': 'Compartiendo…', 'cuenta/eliminar': 'Eliminando tu cuenta…',
+};
+async function api(path, body, loaderText = LOADER_TEXTS[path]) {
+  if (loaderText && typeof withLoader === 'function') return withLoader(loaderText, () => api(path, body, null));
   const res = await fetch('/api/' + path, {
     method: body === undefined ? 'GET' : 'POST',
     headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
@@ -235,7 +241,7 @@ async function syncNow() {
 async function startSyncAfterLogin(user) {
   const username = user.username;
   // Primero, ver qué hay en la nube
-  const res = await api('sync', { since: 0, changes: [] });
+  const res = await api('sync', { since: 0, changes: [] }, 'Sincronizando tus tareas…');
   const cloud = new Map(res.items.filter((r) => !r.deleted)
     .map((r) => [r.kind + ':' + r.id, { kind: r.kind, id: r.id, data: r.data }]));
 

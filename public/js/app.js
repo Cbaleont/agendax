@@ -3319,12 +3319,38 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   navigator.serviceWorker.register('sw.js').catch((err) => console.warn('Service worker:', err));
 }
 
+/* ---------- Espera: la C de Corex Software girando ---------- */
+// Solo aparece si la espera dura más de medio segundo (así no parpadea en lo rápido)
+const loaderEl = $('#loader');
+let loaderCount = 0, loaderTimer = null;
+loaderEl.addEventListener('cancel', (e) => e.preventDefault());   // Esc no la cierra a medias
+function showLoader(text = 'Un momento…') {
+  loaderCount++;
+  $('#loader-text').textContent = text;
+  if (loaderCount === 1) {
+    clearTimeout(loaderTimer);
+    loaderTimer = setTimeout(() => { if (loaderCount && !loaderEl.open) loaderEl.showModal(); }, 500);
+  }
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    loaderCount = Math.max(0, loaderCount - 1);
+    if (!loaderCount) { clearTimeout(loaderTimer); if (loaderEl.open) loaderEl.close(); }
+  };
+}
+async function withLoader(text, work) {
+  const hide = showLoader(text);
+  try { return await work(); } finally { hide(); }
+}
+
 // ---------- Arranque ----------
 data = loadData();
 calMonth = startOfMonth(new Date());
 selectedDay = todayStr();
 saveData();
 render();
+$('#splash')?.remove();
 renderNotificationButton();
 handleLaunchParams();
 checkReminders();

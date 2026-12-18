@@ -261,3 +261,13 @@ hace falta un servidor de notificaciones push (paso de sincronización).
   ELIMINAR y la contraseña). Borra el contenido de lo que creó (queda solo como "borrado" para que los demás
   dispositivos lo quiten), sus accesos, invitaciones y sesiones, y anonimiza la cuenta. El administrador no
   puede eliminarse desde la app.
+
+## Icono de espera: la C de Corex Software
+
+- `icons/corex-c.webp` (12 KB, sin fondo): el emblema doble C, recortado y achicado a 256 px.
+- `.coin`: gira en 3D (rotateY) con grosor (capas más oscuras) y la cara de atrás no se ve al revés.
+  Con "reducir movimiento" solo late.
+- `showLoader(texto)` / `withLoader(texto, fn)`: solo aparece si la espera pasa de medio segundo.
+  `api()` la usa sola en entrar, crear cuenta, aceptar invitación, compartir, eliminar cuenta y la primera
+  sincronización. La sincronización automática de fondo no la muestra.
+- `#splash`: al arrancar, solo se ve si la app tarda más de medio segundo en abrir.
